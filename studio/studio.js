@@ -14,7 +14,7 @@ import { getSettings, SETTINGS_KEY } from '../lib/settings.js';
 import { readCachedKey } from '../lib/secret.js';
 import { analyse } from '../lib/ai.js';
 import { draftView, conflictedFields, FIELD_NEEDS_CONFIRMATION } from '../lib/draft-view.js';
-import { modelBoxVerdict } from '../lib/crop.js';
+import { modelBoxVerdict, rotateBox, rotatedSize } from '../lib/crop.js';
 import { loadPriceMemory, savePrice } from '../lib/price-memory.js';
 import { publishModeNote, publishedNote, resetGateFor } from '../lib/gates.js';
 import { HARD_MAX, SOFT_MAX } from '../lib/title.js';
@@ -104,6 +104,7 @@ function resetDraft() {
     publishedId: null
   });
   $('descOut').value = '';
+  $('titleOut').value = '';
   setIntake('');
   setAnalyse('');
   setPublish('');
@@ -113,7 +114,13 @@ function resetDraft() {
 
 /** The read transport the spike unlocked: straight from this tab, no Vinted tab needed. */
 const taxonomy = createTaxonomy({
-  fetchJson: createVintedFetch({ domain: DOMAIN, ensureAuth })
+  fetchJson: createVintedFetch({ domain: DOMAIN, ensureAuth }),
+  // Sizes and conditions are a POST now, and that crosses the content script (ADR-0001).
+  fetchAttributes: async catalogId => {
+    const reply = await chrome.runtime.sendMessage({ type: 'draft/attributes', domain: DOMAIN, catalogId });
+    if (!reply?.ok) throw new Error(reply?.error || 'Kategorie-Attribute nicht lesbar.');
+    return reply.attributes;
+  }
 });
 
 // ---------- Intake ----------
@@ -162,7 +169,7 @@ async function addFiles(files) {
       const prepared = await prepare(file);
       // The File is kept, not just the result: the second crop pass redraws from the
       // original, and re-cropping a crop would only compound the loss.
-      state.photos.push({ id: crypto.randomUUID(), name: file.name, file, role: '', croppedOff: false, ...prepared });
+      state.photos.push({ id: crypto.randomUUID(), name: file.name, file, role: '', croppedOff: false, rotation: 0, drawnRotation: 0, ...prepared });
       log('studio_photo', {
         // Without the name the three lines cannot be matched to the three files, and
         // "which photo was the label?" stays unanswerable.
@@ -354,6 +361,7 @@ function applySuggestedOrder() {
     photo.croppedOff = entry?.cropped_off === true;
     photo.distractions = entry?.distractions || null;
     photo.articleBox = entry?.article_box || null;
+    if (!photo.rotatedByHand) photo.rotation = entry?.rotate_cw || 0;
     // The model looked at this one — from here its verdict outranks the crop heuristic.
     photo.judged = entry != null;
   }
@@ -373,62 +381,95 @@ function applySuggestedOrder() {
  * `boxFromModel` refuses an implausible box, and then the first pass simply stands.
  */
 async function applySuggestedCrops() {
-  const pending = state.photos.filter(p => p.articleBox && p.file && p.modelFrame);
+  const pending = state.photos.filter(p => (p.articleBox || p.rotation !== p.drawnRotation) && p.file && p.modelFrame);
   if (!pending.length) return;
 
-  const { prepare } = await import('./canvas.js');
-  for (const photo of pending) {
-    try {
-      // ERST FRAGEN, DANN ZEICHNEN. Das Urteil ist reine Arithmetik über Zahlen, die hier
-      // schon liegen; `prepare` dagegen dekodiert das volle Foto und kodiert ein JPEG. Die
-      // beiden häufigsten Absagen — „füllt ohnehin das Bild" und „müsste zu stark
-      // hochgerechnet werden" — kosteten damit je einen kompletten Durchlauf für nichts,
-      // und seit der Prompt für JEDES Foto eine Artikelbox verlangt, für jedes Foto.
-      //
-      // DIE MASSE DES ORIGINALS, nicht die des Rahmens: `modelBoxVerdict` klemmt gegen das
-      // Bild und prüft daran auch die Fläche und die Hochrechnung. Hier stand einmal
-      // `photo.modelFrame.w/h` — und das stimmt nur, solange die Modellkopie das ganze Foto
-      // ist. Genau diese Annahme verbietet `canvas.js` an der Stelle, die `modelFrame`
-      // liefert.
-      const verdict = modelBoxVerdict(photo.articleBox, photo.modelFrame, photo.sourceWidth, photo.sourceHeight);
-      if (!verdict.box) {
-        // 'full_frame' is the normal "nothing to trim here" and stays quiet as such; the
-        // other reasons mean the model proposed something unusable, and a model that keeps
-        // doing that is a prompt problem which silence would hide.
-        log('studio_recrop_skipped', { name: photo.name, reason: verdict.reason, box: photo.articleBox });
-        continue;
-      }
+  for (const photo of pending) await redrawPhoto(photo);
+}
 
-      // DIE FERTIGE BOX, nicht die Zutaten dafür. `prepare` rechnete das Urteil sonst ein
-      // zweites Mal aus — zwei Rechnungen, die übereinstimmen MÜSSEN, samt einem Zweig hier,
-      // der den Fall abfing, dass sie es nicht tun. Wer entscheidet, entscheidet einmal:
-      // hier fällt das Urteil, dort wird gezeichnet.
-      const redrawn = await prepare(photo.file, { box: verdict.box, boxReason: verdict.reason });
-
-      // NUR die Inseratskopie wird frei — die Modellkopie liefert der zweite Durchgang gar
-      // nicht mehr, weil sie Byte für Byte dieselbe wäre. `Object.assign` lässt sie stehen.
-      URL.revokeObjectURL(photo.url);
-      Object.assign(photo, redrawn);
-      log('studio_recrop', {
-        name: photo.name,
-        distractions: photo.distractions,
-        // Die Box gehört ins Log, auch wenn sie angenommen wurde. Am 2026-08-21 stand im
-        // ersten echten Inserat unten immer noch der Fotograf im Bild, während das Log
-        // „distractions: Füße des Fotografen unten" und „mode: crop" meldete — beides
-        // richtig, und trotzdem nicht nachvollziehbar, weil niemand sah, WELCHE Box
-        // benutzt wurde. Ohne die Zahlen ist nicht zu unterscheiden, ob das Modell zu
-        // großzügig gezeichnet oder der 4:5-Rahmen den Rand wieder hereingeholt hat.
-        box: photo.articleBox,
-        mode: redrawn.mode,
-        listing: `${redrawn.width}×${redrawn.height}`,
-        // Aus dem ersten Durchgang — der zweite zeichnet sie nicht neu.
-        model: `${photo.modelWidth}×${photo.modelHeight}`
-      });
-    } catch (e) {
-      // A failed redraw leaves the first pass in place — a photo, just with more background.
-      log('studio_recrop_failed', { name: photo.name, error: e.message });
+/**
+ * Redraw one photo from its original, at its current rotation.
+ *
+ * A rotation is drawn even when the box is refused: a label is usually too small for its
+ * own frame, and it is exactly the photo that has to end up readable.
+ */
+async function redrawPhoto(photo) {
+  try {
+    // ERST FRAGEN, DANN ZEICHNEN. Das Urteil ist reine Arithmetik über Zahlen, die hier
+    // schon liegen; `prepare` dagegen dekodiert das volle Foto und kodiert ein JPEG. Die
+    // beiden häufigsten Absagen — „füllt ohnehin das Bild" und „müsste zu stark
+    // hochgerechnet werden" — kosteten damit je einen kompletten Durchlauf für nichts,
+    // und seit der Prompt für JEDES Foto eine Artikelbox verlangt, für jedes Foto.
+    //
+    // DIE MASSE DES ORIGINALS, nicht die des Rahmens: `modelBoxVerdict` klemmt gegen das
+    // Bild und prüft daran auch die Fläche und die Hochrechnung. Hier stand einmal
+    // `photo.modelFrame.w/h` — und das stimmt nur, solange die Modellkopie das ganze Foto
+    // ist. Genau diese Annahme verbietet `canvas.js` an der Stelle, die `modelFrame`
+    // liefert.
+    //
+    // Geurteilt wird über das GEDREHTE Bild, denn das wird gezeichnet.
+    const rotation = photo.rotation;
+    const size = rotatedSize(photo.sourceWidth, photo.sourceHeight, rotation);
+    const frame = { ...photo.modelFrame, ...rotatedSize(photo.modelFrame.w, photo.modelFrame.h, rotation) };
+    const verdict = photo.articleBox
+      ? modelBoxVerdict(rotateBox(photo.articleBox, rotation), frame, size.w, size.h)
+      : { box: null, reason: 'no_box' };
+    if (!verdict.box && photo.articleBox) {
+      // 'full_frame' is the normal "nothing to trim here" and stays quiet as such; the
+      // other reasons mean the model proposed something unusable, and a model that keeps
+      // doing that is a prompt problem which silence would hide.
+      log('studio_recrop_skipped', { name: photo.name, reason: verdict.reason, box: photo.articleBox });
     }
+    if (!verdict.box && rotation === photo.drawnRotation) return;
+
+    // DIE FERTIGE BOX, nicht die Zutaten dafür. `prepare` rechnete das Urteil sonst ein
+    // zweites Mal aus — zwei Rechnungen, die übereinstimmen MÜSSEN, samt einem Zweig hier,
+    // der den Fall abfing, dass sie es nicht tun. Wer entscheidet, entscheidet einmal:
+    // hier fällt das Urteil, dort wird gezeichnet.
+    const { prepare } = await import('./canvas.js');
+    const redrawn = await prepare(photo.file, { box: verdict.box, boxReason: verdict.reason, rotate: rotation });
+
+    // NUR die Inseratskopie wird frei — die Modellkopie liefert der zweite Durchgang gar
+    // nicht mehr, weil sie Byte für Byte dieselbe wäre. `Object.assign` lässt sie stehen.
+    URL.revokeObjectURL(photo.url);
+    Object.assign(photo, redrawn, { drawnRotation: rotation });
+    log('studio_recrop', {
+      name: photo.name,
+      distractions: photo.distractions,
+      rotation,
+      // Die Box gehört ins Log, auch wenn sie angenommen wurde. Am 2026-08-21 stand im
+      // ersten echten Inserat unten immer noch der Fotograf im Bild, während das Log
+      // „distractions: Füße des Fotografen unten" und „mode: crop" meldete — beides
+      // richtig, und trotzdem nicht nachvollziehbar, weil niemand sah, WELCHE Box
+      // benutzt wurde. Ohne die Zahlen ist nicht zu unterscheiden, ob das Modell zu
+      // großzügig gezeichnet oder der 4:5-Rahmen den Rand wieder hereingeholt hat.
+      box: photo.articleBox,
+      mode: redrawn.mode,
+      listing: `${redrawn.width}×${redrawn.height}`,
+      // Aus dem ersten Durchgang — der zweite zeichnet sie nicht neu.
+      model: `${photo.modelWidth}×${photo.modelHeight}`
+    });
+  } catch (e) {
+    // A failed redraw leaves the first pass in place — a photo, just with more background.
+    log('studio_recrop_failed', { name: photo.name, error: e.message });
   }
+}
+
+/**
+ * Turn a photo by hand, a quarter clockwise. The model can misjudge which way is up, and
+ * this is what makes "lesbar" something the user can always get. A hand-set rotation also
+ * survives the next recognition run.
+ */
+async function turnPhoto(id) {
+  const photo = state.photos.find(p => p.id === id);
+  // Siehe `addFiles`: während der Erkennung bleibt die Liste, wie sie ist.
+  if (!photo || state.busy || photo.turning) return;
+  photo.turning = true;
+  photo.rotation = (photo.rotation + 90) % 360;
+  photo.rotatedByHand = true;
+  await redrawPhoto(photo);
+  photo.turning = false;
+  render();
 }
 
 // ---------- Rendering ----------
@@ -522,7 +563,7 @@ function render() {
 
 /** Title, description and blockers — everything that changes while typing. */
 function renderDerived(view = currentView()) {
-  $('titleOut').textContent = view.title || '—';
+  if (document.activeElement !== $('titleOut')) $('titleOut').value = view.title;
   const bytes = new TextEncoder().encode(view.title).length;
   $('titleLen').textContent = `${view.title.length} Zeichen · ${bytes} Bytes (Optimum ${SOFT_MAX}, Limit ${HARD_MAX})`;
   $('titleLen').classList.toggle('over', bytes > HARD_MAX);
@@ -588,6 +629,14 @@ function renderPhotos(view) {
     remove.addEventListener('click', () => removePhoto(photo.id));
     li.appendChild(remove);
 
+    const turn = document.createElement('button');
+    turn.className = 'photo-turn';
+    turn.type = 'button';
+    turn.title = 'Foto um 90° drehen';
+    turn.textContent = '↻';
+    turn.addEventListener('click', () => turnPhoto(photo.id));
+    li.appendChild(turn);
+
     const role = document.createElement('span');
     role.className = 'photo-role';
     role.textContent = entry.role || photo.name;
@@ -611,6 +660,13 @@ function renderPhotos(view) {
         ? `nachgeschnitten · ${photo.distractions} entfernt`
         : 'nachgeschnitten durch die Erkennung';
       li.appendChild(recrop);
+    }
+
+    if (photo.rotation) {
+      const turned = document.createElement('span');
+      turned.className = 'photo-recrop';
+      turned.textContent = `gedreht · ${photo.rotation}°`;
+      li.appendChild(turned);
     }
 
     // The exact JPEG the recognition receives. When a size stays unread, this answers the
@@ -1116,9 +1172,18 @@ $('publish').addEventListener('click', async () => {
 
 $('descOut').addEventListener('input', () => {
   state.overrides.description = $('descOut').value;
+  state.overrides.descriptionValues = currentView().trackedValues;
   renderDerived();
 });
 $('descOut').addEventListener('change', render);
+
+// Leer heißt: zurück zum gebauten Titel — wie bei der Beschreibung.
+$('titleOut').addEventListener('input', () => {
+  state.overrides.title = $('titleOut').value;
+  state.overrides.titleValues = currentView().trackedValues;
+  renderDerived();
+});
+$('titleOut').addEventListener('change', render);
 
 $('reset').addEventListener('click', async () => {
   if (state.busy) return;

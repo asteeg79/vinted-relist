@@ -1155,11 +1155,23 @@ test('draftView: Vinteds filing label is not a contradiction — that is its nor
   assert.equal(view.descriptionState, FIELD_OK);
 });
 
-test('draftView: a category the user actually retyped IS a contradiction', () => {
+test('draftView: a retyped category is swapped in the sentence as a whole word', () => {
   const view = draftView(readyWith(
     { catalog: { id: 1806, label: 'Einfarbige T-Shirts', confidence: 1, candidates: [] } },
     {
       analysis: analysis({ type: 'Hoodie', description_sentence: 'Ein schlichter Hoodie.' }),
+      overrides: { category: 'Longsleeve' }
+    }
+  ));
+  assert.match(view.description, /Ein schlichter Longsleeve\./);
+  assert.equal(view.descriptionState, FIELD_OK);
+});
+
+test('draftView: a retyped category the sentence only inflects IS a contradiction', () => {
+  const view = draftView(readyWith(
+    { catalog: { id: 1806, label: 'Einfarbige T-Shirts', confidence: 1, candidates: [] } },
+    {
+      analysis: analysis({ type: 'Hoodie', description_sentence: 'Einer der schönsten Hoodies.' }),
       overrides: { category: 'Longsleeve' }
     }
   ));
@@ -1194,4 +1206,86 @@ test('draftView: an empty description is still MISSING, not a contradiction', ()
   }));
   assert.equal(view.descriptionState, FIELD_MISSING);
   assert.ok(view.blockers.some(b => /fehlt/.test(b)));
+});
+
+// ---------- die Beschreibung zieht mit, der Titel lässt sich tippen ----------
+
+const TUERKIS = { color: { id: 17, label: 'Türkis', confidence: 1, candidates: [], source: 'pick' } };
+
+test('draftView: eine geänderte Farbe ersetzt das Wort im Satz des Modells', () => {
+  const view = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'], description_sentence: 'Sportliches Shirt in Blau mit Brusttasche.' })
+  }));
+  assert.match(view.description, /Sportliches Shirt in Türkis mit Brusttasche\./);
+  assert.equal(view.descriptionState, FIELD_OK);
+});
+
+test('draftView: eine geänderte Farbe ohne passenden Fakt bekommt eine eigene Zeile', () => {
+  const view = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'], description_sentence: 'Sportliches Shirt.', description_facts: [] })
+  }));
+  assert.match(view.description, /• Farbe: Türkis/);
+});
+
+test('draftView: was niemand geändert hat, bekommt keine Zeile', () => {
+  // Vinted heißt es „Marineblau", das Modell sagte „Dunkelblau" — das ist Auflösung, keine
+  // Änderung, und der Text gehört weiter der Vorlage.
+  const view = draftView(readyWith(
+    { color: { id: 27, label: 'Marineblau', confidence: 1, candidates: [], source: 'exact' } },
+    { analysis: analysis({ colors: ['Dunkelblau'], description_sentence: 'Sportliches Shirt.', description_facts: [] }) }
+  ));
+  assert.doesNotMatch(view.description, /Farbe/);
+});
+
+test('draftView: im eigenen Text wird die Angabe mitgezogen, der Rest bleibt', () => {
+  const view = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'] }),
+    overrides: { description: 'Mein Shirt in Blau, fast neu.', descriptionValues: { color: 'Blau' } }
+  }));
+  assert.equal(view.description, 'Mein Shirt in Türkis, fast neu.');
+});
+
+test('draftView: ohne gemerkten Stand bleibt der eigene Text, wie er ist', () => {
+  const view = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'] }),
+    overrides: { description: 'Mein Shirt in Blau.' }
+  }));
+  assert.equal(view.description, 'Mein Shirt in Blau.');
+});
+
+test('draftView: nur ganze Wörter werden ersetzt, und kurze nur in gleicher Schreibweise', () => {
+  const blau = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'] }),
+    overrides: { description: 'Der Blaumann in Blau.', descriptionValues: { color: 'Blau' } }
+  }));
+  assert.equal(blau.description, 'Der Blaumann in Türkis.');
+
+  const size = { size: { id: 5, label: 'L', confidence: 1, candidates: [], source: 'pick' } };
+  const kurz = draftView(readyWith(size, {
+    analysis: analysis({ size_label: 'M' }),
+    overrides: { description: 'Größe M, 1 m lang.', descriptionValues: { size: 'M' } }
+  }));
+  assert.equal(kurz.description, 'Größe L, 1 m lang.');
+});
+
+test('draftView: ein getippter Titel gewinnt und zieht mit', () => {
+  const view = draftView(readyWith(TUERKIS, {
+    analysis: analysis({ colors: ['Blau'] }),
+    overrides: { title: 'Mein Shirt Blau', titleValues: { color: 'Blau' } }
+  }));
+  assert.equal(view.title, 'Mein Shirt Türkis');
+});
+
+test('draftView: ein leerer Titel führt zurück zum gebauten', () => {
+  const gebaut = draftView(readyWith({}, {}));
+  const leer = draftView(readyWith({}, { overrides: { title: '   ' } }));
+  assert.equal(leer.title, gebaut.title);
+});
+
+test('draftView: ein getippter Titel über dem Limit sperrt, statt gekürzt zu werden', () => {
+  const lang = 'x'.repeat(101);
+  const view = draftView(readyWith({}, { overrides: { title: lang } }));
+  assert.equal(view.title, lang);
+  assert.ok(view.blockers.some(b => /Titel ist länger/.test(b)), view.blockers.join(' | '));
+  assert.equal(view.canPublish, false);
 });

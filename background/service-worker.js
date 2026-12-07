@@ -14,6 +14,8 @@
  *                                                           replies with a `message` describing
  *                                                           the outcome for the UI to render
  *   relist/confirmed  {}                                  → remember the first-run acknowledgement
+ *   draft/attributes  {domain, catalogId}                 → what this category offers and demands,
+ *                                                           asked through the content script
  *   draft/gates       {}                                  → the gates the studio must walk
  *                                                           before a LIVE create
  *   draft/publish     {request}                           → upload photos + create the new
@@ -29,7 +31,8 @@
  */
 import { relist, preflight } from '../lib/relist.js';
 import { publishDraft } from '../lib/draft.js';
-import { saveLiveTokens, extractTokensFromHeaders } from '../lib/auth.js';
+import { ensureAuth, saveLiveTokens, extractTokensFromHeaders } from '../lib/auth.js';
+import { fetchCategoryAttributesViaPage } from '../lib/page-api.js';
 import { clearProgress } from '../lib/progress.js';
 import { apiMatchPatterns } from '../lib/domains.js';
 import { describeOutcome, describeFailure, describeDraftOutcome, draftGatesFor } from '../lib/gates.js';
@@ -95,6 +98,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     // Only the WRITING half crosses this seam. Preparation — cropping, recognition,
     // taxonomy lookups — runs in the studio and never reaches the worker, which is what
     // keeps it free of the 30-second lifetime problem: one call, one answer.
+    case 'draft/attributes':
+      ensureAuth(msg.domain)
+        .then(auth => fetchCategoryAttributesViaPage(msg.domain, auth, msg.catalogId))
+        .then(attributes => sendResponse({ ok: true, attributes }))
+        .catch(err => sendResponse({ ok: false, error: err.message }));
+      return true;
+
     case 'draft/gates':
       Promise.all([getSettings(), hasConfirmedCreate()])
         .then(([settings, confirmedCreate]) => sendResponse({ ok: true, gates: draftGatesFor({ settings, confirmedCreate }) }))

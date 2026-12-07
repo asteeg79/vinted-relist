@@ -10,7 +10,7 @@
  * dry run after every change.
  */
 import {
-  objectBox, chooseFrame, targetSize, toGrayscale, scaleBox, padColor
+  objectBox, chooseFrame, targetSize, toGrayscale, scaleBox, padColor, rotatedSize
 } from '../lib/crop.js';
 import { arrayBufferToBase64 } from '../lib/util.js';
 
@@ -56,6 +56,10 @@ const AI_QUALITY = 0.92;
  * übereinstimmen mussten, plus ein Zweig beim Aufrufer für den Fall, dass sie es nicht tun.
  * Wer entscheidet, entscheidet einmal.
  *
+ * `options.rotate` dreht das Foto vorher im Uhrzeigersinn, und alles Weitere geschieht auf
+ * dem gedrehten Bild — `options.box` muss also schon in dessen Koordinaten stehen. Auch das
+ * ist ein zweiter Durchgang: die Modellkopie bleibt, wie sie aufgenommen wurde.
+ *
  * Returns { url, blob, mediaType, width, height, mode, reason, touchesEdge, frame,
  * boxSource, boxReason, stats } plus, im ersten Durchgang, { modelBase64, modelUrl,
  * modelWidth, modelHeight, modelBytes }. `url` und `modelUrl` sind Object-URLs — der
@@ -71,7 +75,8 @@ export async function prepare(file, options = {}) {
   // `from-image` is the whole point for phone photos: it applies the EXIF orientation to
   // the pixels. reencode() in the relist path does not set it, and does not need to —
   // Vinted's CDN images are already normalised.
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const original = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const bitmap = options.rotate ? await rotated(original, options.rotate) : original;
   try {
     // NUR WENN JEMAND SIE BRAUCHT. Die Verkleinerung ist ein `drawImage` über das volle
     // Foto, das `getImageData` darunter ein Rückweg von der GPU — zusammen der teuerste
@@ -116,7 +121,7 @@ export async function prepare(file, options = {}) {
     // ebenfalls: sie sind mit `modelFrame` zusammen im ersten Durchgang entstanden und
     // stehen beim Aufrufer schon; sie noch einmal zu liefern hieße, dieselben zwei Zahlen
     // über den zweiten Weg zu schicken, damit sie sich selbst überschreiben.
-    if (options.box) {
+    if (options.box || options.rotate != null) {
       return {
         url: URL.createObjectURL(blob),
         blob,
@@ -127,7 +132,7 @@ export async function prepare(file, options = {}) {
         reason: frame.reason,
         touchesEdge: frame.touchesEdge,
         frame,
-        boxSource: box.source || 'given',
+        boxSource: box.source || (options.box ? 'given' : 'heuristic'),
         boxReason: options.boxReason ?? null,
         // Die Abschälung lief hier gar nicht — es gibt keine `stats` von ihr. Was bleibt,
         // ist der Füllanteil.
@@ -199,7 +204,21 @@ export async function prepare(file, options = {}) {
     };
   } finally {
     bitmap.close?.();
+    original.close?.();
   }
+}
+
+/** The bitmap turned `degrees` clockwise. The pixels move; no EXIF flag does the work. */
+function rotated(bitmap, degrees) {
+  const { w, h } = rotatedSize(bitmap.width, bitmap.height, degrees);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate(degrees * Math.PI / 180);
+  ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  return createImageBitmap(canvas);
 }
 
 /** Draw a bitmap onto a canvas scaled to fit `maxEdge`, never upscaled. */

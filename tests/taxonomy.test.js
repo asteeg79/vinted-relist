@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installChromeMock } from './helpers/chrome-mock.js';
 import {
   TAXONOMY_KEY, TTL,
-  flattenCatalogs, findCatalog, sizesFromGroups, conditionsFromBody,
+  flattenCatalogs, findCatalog, sizesFromAttributes, conditionsFromAttributes,
   parsePriceSuggestion, isFresh, lookupCachedCatalogs, createTaxonomy, browseCatalogs
 } from '../lib/taxonomy.js';
 
@@ -33,6 +33,50 @@ const PRICE_BODY = {
   similar_sold_items_present: true,
   code: 0
 };
+
+/** The attributes answer as `/items/new` receives it, measured 2026-11-01 on category 1801. */
+const ATTRIBUTES = [
+  { code: 'brand', value_ids: null, value: null, configuration: null },
+  {
+    id: 8001, code: 'size', value_ids: null, value: null, configuration: {
+      required: true, options: [
+        {
+          id: 14, title: 'Größen Männer', type: 'group', options: [
+            { id: 206, title: 'XS', group_title: 'Größen Männer', type: 'default', has_children: false },
+            { id: 207, title: 'S', group_title: 'Größen Männer', type: 'default', has_children: false }
+          ]
+        },
+        {
+          id: 74, title: 'Hemden für Herren', type: 'group', options: [
+            { id: 900, title: '35 | DE 42', group_title: 'Hemden für Herren', type: 'default', has_children: false },
+            { id: 206, title: 'XS', group_title: 'Hemden für Herren', type: 'default', has_children: false }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 1, code: 'condition', value_ids: null, value: null, configuration: {
+      required: true, options: [{
+        id: 1, title: 'Zustand', type: 'group', options: [
+          { id: 6, title: 'Neu, mit Etikett', description: 'Ein brandneuer, unbenutzter Artikel.', type: 'default' },
+          { id: 2, title: 'Sehr gut', description: 'Ein nur selten benutzter Artikel.', type: 'default' }
+        ]
+      }]
+    }
+  },
+  { id: 8, code: 'material', value_ids: null, value: null, configuration: { required: false, options: [] } }
+];
+
+/** Ein Attribut-Transport, der mitzählt. */
+function fakeAttributes(answer = ATTRIBUTES) {
+  const fetchAttributes = async id => {
+    fetchAttributes.calls.push(id);
+    return typeof answer === 'function' ? answer(id) : answer;
+  };
+  fetchAttributes.calls = [];
+  return fetchAttributes;
+}
 
 /** A transport double: records calls, answers from a table. */
 function fakeTransport(routes = {}) {
@@ -75,90 +119,84 @@ test('findCatalog: by id, null when unknown — never a near miss', () => {
   assert.equal(findCatalog(flat, null), null);
 });
 
-test('sizesFromGroups: the size set as /item_upload/size_groups really answers it', () => {
-  // Measured 2026-08-20 on www.vinted.de for catalog 221 (Damen > T-Shirts).
-  const body = {
-    size_groups: [{
-      id: 4,
-      caption: 'Größe',
-      description: 'Kleidergrößen',
-      size_ids: [102, 2],
-      sizes: [
-        { id: 102, title: 'XXS / 32 / 4', is_default: 0, is_other: 0, order: 2 },
-        { id: 2, title: 'XS / 34 / 6', is_default: 0, is_other: 0, order: 4 }
-      ]
-    }],
-    code: 0
-  };
-  assert.deepEqual(sizesFromGroups(body), [
-    { id: 102, title: 'XXS / 32 / 4', group: 'Kleidergrößen' },
-    { id: 2, title: 'XS / 34 / 6', group: 'Kleidergrößen' }
+test('sizesFromAttributes: every group is offered, each size once', () => {
+  assert.deepEqual(sizesFromAttributes(ATTRIBUTES), [
+    { id: 206, title: 'XS', group: 'Größen Männer' },
+    { id: 207, title: 'S', group: 'Größen Männer' },
+    { id: 900, title: '35 | DE 42', group: 'Hemden für Herren' }
   ]);
 });
 
-test('sizesFromGroups: several groups are all valid answers, each size once', () => {
-  const body = {
-    size_groups: [
-      { id: 38, description: 'Schuhe Männer', sizes: [{ id: 900, title: '42' }] },
-      { id: 39, description: 'Schuhe UK', sizes: [{ id: 901, title: '8' }, { id: 900, title: '42' }] }
-    ]
-  };
-  assert.deepEqual(sizesFromGroups(body).map(s => s.id), [900, 901], 'deduplicated by id');
-  assert.equal(sizesFromGroups(body)[1].group, 'Schuhe UK');
+test('sizesFromAttributes: a category without sizes stays empty — it must never become a guess', () => {
+  assert.deepEqual(sizesFromAttributes([{ code: 'condition', configuration: { options: [] } }]), []);
+  assert.deepEqual(sizesFromAttributes([{ code: 'size', configuration: null }]), []);
+  assert.deepEqual(sizesFromAttributes([]), []);
+  assert.deepEqual(sizesFromAttributes(null), []);
 });
 
-test('sizesFromGroups: the empty answer stays empty — it must never become a guess', () => {
-  // This is the exact body the WRONG parameter produced: `catalog_id` instead of
-  // `catalog_ids[]` is answered 200 with an empty list, so nothing threw and no size ever
-  // resolved. The parser cannot catch that; the URL below is what does.
-  assert.deepEqual(sizesFromGroups({ size_groups: [], code: 0 }), []);
-  assert.deepEqual(sizesFromGroups({}), []);
-  assert.deepEqual(sizesFromGroups(null), []);
-});
-
-test('conditionsFromBody: the condition list comes from Vinted, with its own ids', () => {
-  // Measured 2026-08-20: "Sehr gut" is 2, not 3 — which is why no table lives in our code.
-  const body = {
-    conditions: [
-      { id: 6, title: 'Neu, mit Etikett', explanation: 'Ein brandneuer, unbenutzter Artikel mit Etikett.' },
-      { id: 2, title: 'Sehr gut', explanation: 'Ein nur selten benutzter Artikel.' }
-    ],
-    code: 0
-  };
-  assert.deepEqual(conditionsFromBody(body), [
-    { id: 6, title: 'Neu, mit Etikett', explanation: 'Ein brandneuer, unbenutzter Artikel mit Etikett.' },
+test('conditionsFromAttributes: the list comes from Vinted, with its ids and its definition', () => {
+  // "Sehr gut" is 2, not 3 — which is why no table lives in our code.
+  assert.deepEqual(conditionsFromAttributes(ATTRIBUTES), [
+    { id: 6, title: 'Neu, mit Etikett', explanation: 'Ein brandneuer, unbenutzter Artikel.' },
     { id: 2, title: 'Sehr gut', explanation: 'Ein nur selten benutzter Artikel.' }
   ]);
+  assert.deepEqual(conditionsFromAttributes(null), []);
 });
 
-test('conditionsFromBody: /api/v2/statuses answers under its own key', () => {
-  assert.deepEqual(conditionsFromBody({ statuses: [{ id: 7, title: 'Nicht voll funktionsfähig' }] }),
-    [{ id: 7, title: 'Nicht voll funktionsfähig', explanation: null }]);
-  assert.deepEqual(conditionsFromBody({}), []);
-  assert.deepEqual(conditionsFromBody(null), []);
+test('sizes + conditions: one answer, one request, cached per category', async () => {
+  const fetchAttributes = fakeAttributes();
+  const taxonomy = createTaxonomy({ fetchJson: fakeTransport({}), fetchAttributes });
+
+  // `lookupDraft` asks for both at once — that must not become two POSTs.
+  const [sizes, conditions] = await Promise.all([taxonomy.sizes(196), taxonomy.conditions(196)]);
+  assert.equal(sizes.length, 3);
+  assert.equal(conditions.length, 2);
+  assert.deepEqual(fetchAttributes.calls, [196]);
+
+  await taxonomy.sizes(196);
+  assert.deepEqual(fetchAttributes.calls, [196], 'second time from the cache');
+
+  await taxonomy.conditions(1807);
+  assert.deepEqual(fetchAttributes.calls, [196, 1807], 'the lists hang off the category');
 });
 
-test('conditions: from the per-category endpoint, cached per category', async () => {
-  const fetchJson = fakeTransport({
-    '/api/v2/item_upload/conditions': { conditions: [{ id: 2, title: 'Sehr gut', explanation: 'selten benutzt' }], code: 0 }
+test('sizes + conditions: an empty answer throws and is not cached', async () => {
+  // The old body shape is answered `200 {"attributes":[]}`. A week of empty fields is the
+  // silent version of this failure.
+  let answer = [];
+  const fetchAttributes = fakeAttributes(() => answer);
+  const taxonomy = createTaxonomy({ fetchJson: fakeTransport({}), fetchAttributes });
+
+  await assert.rejects(() => taxonomy.sizes(196), /weder Größen noch Zustände/);
+  answer = ATTRIBUTES;
+  assert.equal((await taxonomy.sizes(196)).length, 3, 'the next call asks again');
+});
+
+test('sizes + conditions: a failed request surfaces and can be repeated', async () => {
+  let fail = true;
+  const fetchAttributes = fakeAttributes(() => {
+    if (fail) throw new Error('No Vinted tab open');
+    return ATTRIBUTES;
   });
-  const taxonomy = createTaxonomy({ fetchJson });
-  assert.deepEqual(await taxonomy.conditions(196), [{ id: 2, title: 'Sehr gut', explanation: 'selten benutzt' }]);
-  await taxonomy.conditions(196);
-  assert.equal(fetchJson.calls.length, 1);
-  assert.match(fetchJson.calls[0].path, /catalog_id=196/);
-  assert.equal(fetchJson.calls[0].method, undefined, 'a read, not a POST');
+  const taxonomy = createTaxonomy({ fetchJson: fakeTransport({}), fetchAttributes });
+
+  await assert.rejects(() => taxonomy.conditions(196), /No Vinted tab open/);
+  fail = false;
+  assert.equal((await taxonomy.conditions(196)).length, 2);
 });
 
-test('statuses: the general list, for a draft whose category has not resolved', async () => {
-  const fetchJson = fakeTransport({
-    '/api/v2/statuses': { statuses: [{ id: 2, title: 'Sehr gut' }, { id: 7, title: 'Nicht voll funktionsfähig' }] }
-  });
-  const taxonomy = createTaxonomy({ fetchJson });
-  const list = await taxonomy.statuses();
-  assert.deepEqual(list.map(c => c.id), [2, 7]);
-  await taxonomy.statuses();
-  assert.equal(fetchJson.calls.length, 1, 'cached like the per-category list');
+test('statuses: without a category, the stages of the first leaf of the tree', async () => {
+  const fetchAttributes = fakeAttributes();
+  const fetchJson = fakeTransport({ '/api/v2/item_upload/catalogs': { catalogs: TREE, code: 0 } });
+  const taxonomy = createTaxonomy({ fetchJson, fetchAttributes });
+
+  assert.deepEqual((await taxonomy.statuses()).map(c => c.id), [6, 2]);
+  assert.deepEqual(fetchAttributes.calls, [1807], 'a leaf, not a hardcoded id');
+});
+
+test('statuses: an empty tree is an empty list', async () => {
+  const fetchJson = fakeTransport({ '/api/v2/item_upload/catalogs': { catalogs: [], code: 0 } });
+  assert.deepEqual(await createTaxonomy({ fetchJson, fetchAttributes: fakeAttributes() }).statuses(), []);
 });
 
 // ---------- price suggestion ----------
@@ -250,30 +288,6 @@ test('brands: never cached — the concept says live, and they are category-spec
   assert.match(fetchJson.calls[0].path, /category_id=196/);
 });
 
-test('sizes: cached per category, not globally — the size set hangs off the category', async () => {
-  const answer = path => ({
-    size_groups: [{ id: 4, description: 'Kleidergrößen', sizes: [{ id: Number(path.split('=')[1]), title: 'M' }] }]
-  });
-  const fetchJson = fakeTransport({ '/api/v2/item_upload/size_groups': answer });
-  const taxonomy = createTaxonomy({ fetchJson });
-
-  const a = await taxonomy.sizes(196);
-  const b = await taxonomy.sizes(196);
-  const c = await taxonomy.sizes(1807);
-  assert.equal(fetchJson.calls.length, 2, 'same category cached, different category fetched');
-  assert.deepEqual(a, b);
-  assert.equal(a[0].id, 196);
-  assert.equal(c[0].id, 1807);
-});
-
-test('sizes: asks with catalog_ids[], the plural spelling Vinted actually answers', async () => {
-  // The singular `catalog_id` returns 200 with an empty list. That is the whole bug: no
-  // error, no size, and a draft that says "Größe fehlt" for every article.
-  const fetchJson = fakeTransport({ '/api/v2/item_upload/size_groups': { size_groups: [] } });
-  await createTaxonomy({ fetchJson }).sizes(1807);
-  assert.match(fetchJson.calls[0].path, /\?catalog_ids\[\]=1807$/);
-});
-
 test('the taxonomy offers neither requiredFields nor packageSize — both were measured wrong', () => {
   // `offline_verification/criteria` answers `["brand","price"]` for every category there
   // is (eleven probed on 2026-08-21, from t-shirts to books) while the book upload form
@@ -335,25 +349,24 @@ test('cached: vier gleichzeitige Abrufe landen alle im Cache', async () => {
   const fetchJson = fakeTransport({
     '/api/v2/item_upload/brands': { brands: [{ id: 53, title: 'Nike' }], code: 0 },
     '/api/v2/item_upload/colors': { colors: [{ id: 1, title: 'Schwarz' }], code: 0 },
-    '/api/v2/item_upload/size_groups': { size_groups: [{ id: 9, sizes: [{ id: 105, title: 'M' }] }], code: 0 },
-    '/api/v2/item_upload/conditions': { conditions: [{ id: 2, title: 'Sehr gut' }], code: 0 }
+    '/api/v2/item_upload/catalogs': { catalogs: TREE, code: 0 }
   });
-  const taxonomy = createTaxonomy({ fetchJson });
+  const taxonomy = createTaxonomy({ fetchJson, fetchAttributes: fakeAttributes() });
 
-  await Promise.all([taxonomy.brands(196), taxonomy.colors(), taxonomy.sizes(196), taxonomy.conditions(196)]);
+  await Promise.all([taxonomy.brands(196), taxonomy.colors(), taxonomy.catalogs(), taxonomy.sizes(196), taxonomy.conditions(196)]);
 
   const { taxonomy: cache } = await chrome.storage.local.get('taxonomy');
   // Marken stehen absichtlich nicht dabei — die werden nie zwischengespeichert. Drei
   // gleichzeitige Schreiber auf einen Storage-Schlüssel reichen für das Rennen.
   assert.deepEqual(
     Object.keys(cache).sort(),
-    ['colors', 'conditions:196', 'sizes:196'],
+    ['catalogs', 'colors', 'lists:196'],
     'keiner der drei darf beim Schreiben verlorengehen'
   );
 
   // Und der zweite Durchgang holt nur noch, was nicht zwischengespeichert wird (Marken).
   const before = fetchJson.calls.length;
-  await Promise.all([taxonomy.colors(), taxonomy.sizes(196), taxonomy.conditions(196)]);
+  await Promise.all([taxonomy.colors(), taxonomy.catalogs(), taxonomy.sizes(196), taxonomy.conditions(196)]);
   assert.equal(fetchJson.calls.length, before, 'alles kam aus dem Cache');
 });
 

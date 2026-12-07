@@ -180,7 +180,8 @@ body {
 .photo-warn.warn { color: var(--warn-fg); }
 .photo-warn.note { color: var(--ink-3); }
 
-.photo-drop { border-radius: 0; }
+.photo-drop,
+.photo-turn { border-radius: 0; }
 
 .dropzone {
   border: 1px dashed #cfd6d9;
@@ -284,7 +285,10 @@ body {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  border-radius: 0;
 }
+
+.title-out:focus { border-color: var(--teal-dark); }
 
 .desc-out { border-radius: 0; }
 .desc-out:focus { border-color: var(--teal-dark); }

@@ -46,8 +46,8 @@ function response(overrides = {}) {
             { label: 'Passform', value: 'gerade' }
           ],
           photo_order: [
-            { index: 1, role: 'Gesamtansicht vorn', cropped_off: false, distractions: 'Füße des Fotografen', article_box: { x: 0.05, y: 0.02, w: 0.9, h: 0.72 } },
-            { index: 0, role: 'Etikett', cropped_off: true, distractions: null, article_box: null }
+            { index: 1, role: 'Gesamtansicht vorn', cropped_off: false, distractions: 'Füße des Fotografen', rotate_cw: 0, article_box: { x: 0.05, y: 0.02, w: 0.9, h: 0.72 } },
+            { index: 0, role: 'Etikett', cropped_off: true, distractions: null, rotate_cw: 270, article_box: null }
           ],
           notes: ['Etikett leicht unscharf'],
           ...overrides
@@ -436,4 +436,12 @@ test('analyse: a non-JSON body is a clear error, not a crash', async () => {
     () => analyse(IMAGES, { settings: DEFAULT_SETTINGS, apiKey: API_KEY, fetchImpl }),
     /Antwort/
   );
+});
+
+test('parseAnalysis: rotate_cw kennt nur Vierteldrehungen', () => {
+  const photo = rotate_cw => ({ index: 0, role: 'Etikett', cropped_off: false, distractions: null, rotate_cw, article_box: null });
+  assert.equal(parseAnalysis(broken({ photo_order: [photo(90)] }), 2).photo_order[0].rotate_cw, 90);
+  for (const wrong of [45, 360, '90', null, undefined]) {
+    assert.throws(() => parseAnalysis(broken({ photo_order: [photo(wrong)] }), 2), /rotate_cw/);
+  }
 });

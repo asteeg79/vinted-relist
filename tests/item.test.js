@@ -431,7 +431,24 @@ test('buildNewItemPayload: no source item means no replayed media fields', () =>
   assert.equal(p.item.measurement_length, null);
   assert.equal(p.item.measurement_unit, null);
   assert.equal(p.item.isbn, null);
-  assert.deepEqual(p.item.item_attributes, []);
+});
+
+test('buildNewItemPayload: Zustand und Größe stehen im Beutel, nicht nur in den Spalten', () => {
+  // Beobachtet 2026-11-01: mit den Spalten allein lehnt der Create beides ab
+  // (`condition: Wähle ein Zustand`, `size: Wähle ein Größe`), obwohl sie gefüllt sind.
+  const p = buildNewItemPayload({ ...fullDraft, statusId: 2, sizeId: 619, itemAttributes: [{ code: 'language_book', ids: [6437] }] }, NEW_PHOTOS, 'sess-1');
+  assert.deepEqual(p.item.item_attributes, [
+    { code: 'condition', ids: [2] },
+    { code: 'size', ids: [619] },
+    { code: 'language_book', ids: [6437] }
+  ]);
+  assert.equal(p.item.status_id, 2);
+  assert.equal(p.item.size_id, 619);
+});
+
+test('buildNewItemPayload: ohne Größe steht auch keine im Beutel', () => {
+  const p = buildNewItemPayload({ ...fullDraft, statusId: 2, sizeId: null }, NEW_PHOTOS, 'sess-1');
+  assert.deepEqual(p.item.item_attributes, [{ code: 'condition', ids: [2] }]);
 });
 
 test('buildNewItemPayload: the envelope matches the relist create exactly', () => {
@@ -454,6 +471,9 @@ test('buildNewItemPayload: it is a SECOND builder — the relist one is untouche
 // cannot be guessed (ADR-0005). So the question is only: is there something here we have
 // no answer for? `draft.js` stops the draft on the answer — before the first upload.
 
+/** Ein Attribut, wie Vinted es als Pflichtfeld führt. */
+const pflicht = code => ({ code, value_ids: null, configuration: { required: true } });
+
 test('unfillableAttributeCodes: an empty list is nothing to stop for', () => {
   assert.deepEqual(unfillableAttributeCodes([]), []);
   assert.deepEqual(unfillableAttributeCodes(), []);
@@ -462,10 +482,19 @@ test('unfillableAttributeCodes: an empty list is nothing to stop for', () => {
 
 test('unfillableAttributeCodes: names what we cannot answer', () => {
   const codes = unfillableAttributeCodes([
-    { code: 'video_game_rating', value_ids: [] },
-    { code: 'video_game_platform', value_ids: [] }
+    pflicht('video_game_rating'),
+    pflicht('video_game_platform')
   ]);
   assert.deepEqual(codes, ['video_game_rating', 'video_game_platform']);
+});
+
+test('unfillableAttributeCodes: was Vinted nicht verlangt, hält nichts an', () => {
+  // Gemessen 2026-11-01: die Antwort führt alles, was das Formular zeigt. `material` ist
+  // freiwillig, `measurements` hat gar keine Konfiguration — beide stehen bei jedem Hemd.
+  assert.deepEqual(unfillableAttributeCodes([
+    { code: 'material', configuration: { required: false } },
+    { code: 'measurements', configuration: null }
+  ]), []);
 });
 
 test('unfillableAttributeCodes: beantwortet ist ein Code erst, wenn er auch mitgeschickt wird', () => {
@@ -473,7 +502,7 @@ test('unfillableAttributeCodes: beantwortet ist ein Code erst, wenn er auch mitg
   // dafür hat. Nur füllt `book.js` ihn ausschließlich für Bücher: bei jeder anderen
   // Warengruppe ging der Beutel leer raus, während die Prüfung den Code für beantwortet
   // hielt und den Draft durchwinkte. Der Fehlschlag kam dann nach dem Foto-Upload.
-  const verlangt = [{ code: 'language_book', value_ids: [] }];
+  const verlangt = [pflicht('language_book')];
 
   assert.deepEqual(
     unfillableAttributeCodes(verlangt, [{ code: 'language_book', ids: [6437] }]), [],
@@ -487,20 +516,20 @@ test('unfillableAttributeCodes: beantwortet ist ein Code erst, wenn er auch mitg
 });
 
 test('unfillableAttributeCodes: ein mitgeschickter Code zählt unabhängig von der Schreibweise', () => {
-  assert.deepEqual(unfillableAttributeCodes([{ code: 'Language_Book' }], [{ code: 'language_book', ids: [1] }]), []);
+  assert.deepEqual(unfillableAttributeCodes([pflicht('Language_Book')], [{ code: 'language_book', ids: [1] }]), []);
 });
 
 test('unfillableAttributeCodes: skips what the payload already carries in its own column', () => {
   // The bag repeats fields that are top-level columns too. Stopping a draft over a size
   // we DID resolve would block the normal case.
   assert.deepEqual(unfillableAttributeCodes([
-    { code: 'size' }, { code: 'color' }, { code: 'condition' }, { code: 'brand' },
-    { code: 'isbn' }, { code: 'CATEGORY' }
+    pflicht('size'), pflicht('color'), pflicht('condition'), pflicht('brand'),
+    pflicht('isbn'), pflicht('CATEGORY')
   ]), []);
 });
 
 test('unfillableAttributeCodes: no code is nothing to report, and each one only once', () => {
   assert.deepEqual(unfillableAttributeCodes([
-    {}, { code: '' }, { code: '  ' }, null, { code: 'video_game_platform' }, { code: 'video_game_platform' }
+    {}, pflicht(''), pflicht('  '), null, pflicht('video_game_platform'), pflicht('video_game_platform')
   ]), ['video_game_platform']);
 });

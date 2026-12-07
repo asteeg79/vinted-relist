@@ -127,9 +127,9 @@ test('createItemViaPage: posts JSON payload with upload-form header', async () =
 
 // ---------- fetchCategoryAttributesViaPage ----------
 test('fetchCategoryAttributesViaPage: sends the one body shape Vinted accepts', async () => {
-  // Measured 2026-08-21: `{catalog_id, attributes: []}` → 200. `{catalog_id}` on its own
-  // and `{attributes:[{code:'category',ids:[…]}]}` → 422. The empty `attributes` array is
-  // not decoration.
+  // Measured 2026-11-01: `{attributes:[{code:'category',value:[id]}]}` is what `/items/new`
+  // sends. `{catalog_id, attributes: []}` → 200 with an empty list, `ids` instead of
+  // `value` → 422.
   sendMessageImpl = async () => ({
     ok: true, status: 200, contentType: 'application/json',
     body: JSON.stringify({ code: 0, attributes: [{ code: 'language_book', value_ids: [] }] })
@@ -138,7 +138,7 @@ test('fetchCategoryAttributesViaPage: sends the one body shape Vinted accepts', 
   assert.deepEqual(attributes, [{ code: 'language_book', value_ids: [] }]);
   assert.equal(lastMessage.method, 'POST');
   assert.equal(lastMessage.path, '/api/v2/item_upload/attributes');
-  assert.deepEqual(lastMessage.json, { catalog_id: 2319, attributes: [] });
+  assert.deepEqual(lastMessage.json, { attributes: [{ code: 'category', value: [2319] }] });
 });
 
 test('fetchCategoryAttributesViaPage: a body without the array is an empty list, not a crash', async () => {

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULTS, NO_EDGES, objectBox, chooseFrame, targetSize, toGrayscale, scaleBox, padColor,
+  rotateBox, rotatedSize,
   boxFromModel, modelBoxVerdict
 } from '../lib/crop.js';
 
@@ -717,4 +718,31 @@ test('boxFromModel: the label case — a small box low in the frame survives int
   assert.ok(box.y + box.h >= (label.y + label.h) * IMG_H);
   const frame = chooseFrame(box, IMG_W, IMG_H);
   if (frame.mode === 'crop') assert.ok(contains(frame, box), 'and the frame still contains it');
+});
+
+// ---------- Drehen ----------
+
+test('rotatedSize: eine Vierteldrehung tauscht die Kanten, eine halbe nicht', () => {
+  assert.deepEqual(rotatedSize(300, 400, 0), { w: 300, h: 400 });
+  assert.deepEqual(rotatedSize(300, 400, 90), { w: 400, h: 300 });
+  assert.deepEqual(rotatedSize(300, 400, 180), { w: 300, h: 400 });
+  assert.deepEqual(rotatedSize(300, 400, 270), { w: 400, h: 300 });
+});
+
+test('rotateBox: die Box wandert mit dem Bild', () => {
+  // Eine Box in der linken oberen Ecke: oben links, breiter als hoch.
+  const box = { x: 0.1, y: 0.2, w: 0.3, h: 0.1 };
+  const close = (a, b) => ['x', 'y', 'w', 'h'].forEach(k => assert.ok(Math.abs(a[k] - b[k]) < 1e-9, k));
+
+  assert.deepEqual(rotateBox(box, 0), box);
+  close(rotateBox(box, 90), { x: 0.7, y: 0.1, w: 0.1, h: 0.3 });   // → oben rechts, hochkant
+  close(rotateBox(box, 180), { x: 0.6, y: 0.7, w: 0.3, h: 0.1 });  // → unten rechts
+  close(rotateBox(box, 270), { x: 0.2, y: 0.6, w: 0.1, h: 0.3 });  // → unten links, hochkant
+});
+
+test('rotateBox: vier Vierteldrehungen führen zurück', () => {
+  const box = { x: 0.13, y: 0.27, w: 0.41, h: 0.19 };
+  let turned = box;
+  for (let i = 0; i < 4; i++) turned = rotateBox(turned, 90);
+  for (const key of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(turned[key] - box[key]) < 1e-9, key);
 });

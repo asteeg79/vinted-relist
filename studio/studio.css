@@ -195,7 +195,8 @@ body {
 .photo-warn.warn { color: var(--warn-fg); background: var(--warn-bg); }
 .photo-warn.note { color: var(--ink-3); background: var(--bg-soft); }
 
-.photo-drop {
+.photo-drop,
+.photo-turn {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -208,6 +209,8 @@ body {
   padding: 3px 5px;
   cursor: pointer;
 }
+
+.photo-turn { right: 28px; }
 
 /* ---------- Buttons ---------- */
 .btn-primary,
@@ -369,7 +372,21 @@ body {
   color: var(--ink-3);
 }
 
-.title-out { display: block; font-size: 15px; font-weight: 600; margin-top: 3px; }
+.title-out {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 3px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.title-out:focus { outline: none; border-color: var(--teal); }
 .title-len { font-size: 10.5px; color: var(--ink-3); }
 .title-len.over { color: var(--err-fg); font-weight: 700; }
 

@@ -149,7 +149,7 @@ test('a category that demands an attribute we cannot fill stops the draft', asyn
   // Sprache`, thrown by createItem, with every photo already uploaded.
   const port = makeFakeDraftPort({
     settings: { draftCreateEnabled: true },
-    categoryAttributes: () => [{ code: 'video_game_platform', value_ids: [] }]
+    categoryAttributes: () => [{ code: 'video_game_platform', configuration: { required: true } }]
   });
   await assert.rejects(() => publishDraft(request(), port), /video_game_platform/);
   assert.equal(port.called('uploadPhoto'), false, 'the whole point is that it costs no upload');
@@ -164,7 +164,7 @@ test('die Buchsprache gilt nur als beantwortet, wo sie auch mitgeschickt wird', 
   // nach dem Upload, mit `400 language_book: Wähle eine Sprache`.
   const port = makeFakeDraftPort({
     settings: { draftCreateEnabled: true },
-    categoryAttributes: () => [{ code: 'language_book', value_ids: [] }]
+    categoryAttributes: () => [{ code: 'language_book', configuration: { required: true } }]
   });
   await assert.rejects(() => publishDraft(request(), port), /language_book/);
   assert.equal(port.called('uploadPhoto'), false);
@@ -239,7 +239,7 @@ test('ein Buch geht mit gemessener Sprache raus, nicht mit geratener', async () 
   const draft = bookDraft({ analysis: { ...bookDraft().analysis, book_language: 'de' } });
   const result = await publishDraft(request({ draft }), port);
 
-  assert.deepEqual(result.payload.item.item_attributes, [{ code: 'language_book', ids: [6437] }]);
+  assert.deepEqual(result.payload.item.item_attributes.filter(a => a.code === 'language_book'), [{ code: 'language_book', ids: [6437] }]);
   const logged = port.calls.find(c => c.name === 'log' && c.args[0] === 'book_language');
   assert.deepEqual(logged.args[1], { code: 'de', id: 6437, source: 'ai' });
 });
@@ -266,15 +266,15 @@ test('eine im Feld gewählte Sprache reist bis in die Payload', async () => {
   };
   const result = await publishDraft(request({ draft }), port);
 
-  assert.deepEqual(result.payload.item.item_attributes, [{ code: 'language_book', ids: [6437] }]);
+  assert.deepEqual(result.payload.item.item_attributes.filter(a => a.code === 'language_book'), [{ code: 'language_book', ids: [6437] }]);
   const logged = port.calls.find(c => c.name === 'log' && c.args[0] === 'book_language');
   assert.deepEqual(logged.args[1], { code: 'de', id: 6437, source: 'user' });
 });
 
-test('außerhalb der Medien bleibt der Attributbeutel leer', async () => {
+test('außerhalb der Medien trägt der Attributbeutel keine Buchsprache', async () => {
   const port = makeFakeDraftPort();
   const result = await publishDraft(request(), port);
-  assert.deepEqual(result.payload.item.item_attributes, []);
+  assert.deepEqual(result.payload.item.item_attributes.filter(a => a.code === 'language_book'), []);
   assert.equal(port.called('log') && port.calls.some(c => c.args[0] === 'book_language'), false);
 });
 

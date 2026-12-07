@@ -350,10 +350,8 @@ Antworten sind gekürzt auf die Felder, die wir brauchen; `code: 0` heißt über
 | Kategoriebaum, vollständig | `GET` | `/api/v2/item_upload/catalogs` | `{catalogs, code}` — 486 KB, 2910 Knoten, 8 Wurzeln |
 | Kategorie suchen | `GET` | `/api/v2/item_upload/catalogs/search?keyword=…` | `{catalog_ids: […], code}` — **nur IDs**, Namen aus dem Baum |
 | ~~Pflichtfelder je Kategorie~~ | `GET` | `/api/v2/offline_verification/criteria/{catalog_id}` | `{required_field_codes: ["brand","price"], code}` — **konstant**, siehe Nachtrag 2026-08-21 |
-| Attribute je Kategorie | `POST` | `/api/v2/item_upload/attributes` | Körper `{catalog_id, attributes: []}` → `{attributes: [{code, value_ids, value, configuration}], code}` |
-| **Größen je Kategorie** | `GET` | `/api/v2/item_upload/size_groups?catalog_ids[]={id}` | `{size_groups: [{id, caption, description, size_ids, sizes: [{id, title, is_default, is_other, order}]}], code}` |
-| **Zustände je Kategorie** | `GET` | `/api/v2/item_upload/conditions?catalog_id={id}` | `{conditions: [{id, title, explanation}], code}` |
-| Zustände, allgemein | `GET` | `/api/v2/statuses` | `{statuses: [{id, title, description, explanation}], code}` |
+| Attribute je Kategorie | `POST` | `/api/v2/item_upload/attributes` | Körper `{attributes: [{code: "category", value: [id]}]}` → `{attributes: [{id, code, value_ids, value, configuration}], code}`. Seit 2026-11-01 auch die Quelle für Größen und Zustände, siehe unten. |
+| ~~Größen, Zustände~~ | `GET` | ~~`/item_upload/size_groups`, `/item_upload/conditions`, `/api/v2/statuses`~~ | **Abgeschaltet**, gemessen 2026-11-01: `404` mit der HTML-Seite. |
 | Marken je Kategorie | `GET` | `/api/v2/item_upload/brands?category_id={id}` | `{brands: [{id, title, requires_authenticity_check, is_luxury, is_hvf, has_children}], disable_custom_brands, code}` — 50 beliebte |
 | Farben | `GET` | `/api/v2/item_upload/colors` | `{colors: [{id, title, hex, order, code}], code}` — 29 Stück |
 | **Preisvorschlag** | `GET` | `/api/v2/item_price_suggestions?catalog_id=&brand_id=&status_id=` | siehe unten |
@@ -739,6 +737,31 @@ verschiedenen Flächenanteilen — quadratisch 1,44 %, ein breites Etikett (4:1)
 hat. Ob 432 px die richtige Untergrenze sind, ist **nicht gemessen** — `maxUpscale` ist die
 Stellschraube.
 
+**Nachtrag 2026-11-01 — Titel tippen, Text zieht mit (v0.122.0).**
+
+Der Titel ist ein Eingabefeld (`overrides.title`); leer heißt zurück zum gebauten Titel.
+Ein getippter Titel wird nicht gekürzt, über `HARD_MAX` sperrt er stattdessen. Beim Tippen
+merkt sich das Studio den Stand der Angaben (`trackedValues`) neben dem Text, als
+`titleValues` bzw. `descriptionValues`. Ändert sich danach eine Angabe, ersetzt `carryOver`
+in `draft-view.js` den alten Wert im Text als ganzes Wort, beim Rendern und damit
+umkehrbar. Derselbe Weg gilt für den Satz des Modells, dort gegen die Werte der Erkennung.
+Eine geänderte Angabe, die kein Fakt nennt und der Satz nicht enthält, bekommt eine eigene
+Zeile. Grenze: ein gebeugtes Wort („Blaues") lässt sich nicht nach Regel umschreiben. Im
+Satz des Modells bleibt es deshalb eine Sperre, im selbst geschriebenen Text bleibt es stehen.
+
+**Nachtrag 2026-11-01 — Etiketten werden aufrecht gedreht (v0.121.0).**
+
+Das Modell liefert je Foto `rotate_cw` (0, 90, 180 oder 270): die Drehung im Uhrzeigersinn,
+mit der die Schrift aufrecht steht. Sie gilt nur für Fotos, deren Gegenstand Schrift ist;
+ein quer liegender Artikel bleibt, wie er ist. Gedreht wird im zweiten Durchgang und nur die
+Inseratskopie, die Pixel selbst, also ohne Orientierungsangabe beim Upload. Die Modellkopie
+bleibt in Originallage, und `article_box` bezieht sich auf sie; `rotateBox` dreht die Box
+mit, bevor `modelBoxVerdict` urteilt, denn ein breites Etikett ist danach ein hohes. Verwirft
+das Urteil die Box, was bei Etiketten der Normalfall ist (`too_small`), wird trotzdem gedreht
+und die Abschälung rahmt das gedrehte Bild. Nur Vierteldrehungen: eine schräge Aufnahme
+bliebe sonst nicht ohne Ecken zu retten. Der Knopf ↻ am Foto dreht von Hand, und eine solche
+Drehung übersteht einen neuen Erkennungslauf.
+
 **Nachtrag 2026-08-23 — die Box gehört auf jedes Foto, nicht nur auf gestörte (v0.109.0).**
 
 Bis 0.108 verlangte der Prompt die `article_box` nur, wenn etwas Störendes im Bild lag;
@@ -757,6 +780,21 @@ Box verwirft. Kein zusätzlicher KI-Aufruf: dieselbe `analyse`-Antwort, nur imme
 der zweite Zeichen-Durchgang lief für Störungsfotos ohnehin schon.
 
 **Nachtrag 2026-08-20 — Größen und Zustände, korrigiert.**
+
+> **Überholt seit 2026-11-01.** Vinted hat `size_groups`, `conditions` und `statuses`
+> abgeschaltet (`404`); in den JS-Bundles von `/items/new` kommen sie nicht mehr vor. Beide
+> Listen stehen jetzt in `POST /api/v2/item_upload/attributes` unter
+> `configuration.options` — ein Baum aus `type: "group"`-Einträgen mit eigenen `options`,
+> die Zustände mit `description` statt `explanation`. Der Körper ist
+> `{attributes: [{code: "category", value: [id]}]}`; die alte Form `{catalog_id, attributes: []}`
+> antwortet weiter `200` mit leerer Liste, `ids` statt `value` ist ein `422`. Gemessen an
+> 1242, 1767, 1801, 2319, 5425: Bücher führen nur `isbn` und `condition`. `material` ist
+> freiwillig (`required: false`), `measurements` hat keine `configuration`. Ohne Kategorie
+> gibt es keine Liste mehr, also fragt `statuses()` das erste Blatt des Baums.
+> Beim Create gilt dasselbe: `status_id` und `size_id` allein werden mit
+> `condition: Wähle ein Zustand` und `size: Wähle ein Größe` abgelehnt. Beide gehören als
+> `{code, ids}` in `item_attributes`; `buildNewItemPayload` schreibt sie dort hinein.
+> Das Folgende steht als Geschichte der Messung hier.
 
 Der erste Durchgang hatte beide Listen aus der `attributes`-Antwort gelesen. Für die Größen
 war das eine ungeprüfte Annahme, für die Zustände eine aus dem Verhalten der Oberfläche
@@ -889,11 +927,13 @@ Konsequenzen:
 
 - **Der Origin ist für lesende Calls kein Hindernis.** Die 403 kam von den fehlenden
   Headern, nicht von `chrome-extension://`.
-- **Einen Draft vorzubereiten braucht keinen offenen Vinted-Tab.** Taxonomie, Markensuche
-  und Preisspanne holt das Studio selbst; `taxonomy.js` bekommt `fetch` als Transport
-  injiziert (Entscheidung 15 im Auto-Listing-Konzept). Eine eigene Nachricht an den Worker
-  gibt es dafür nicht — das im Konzept geplante `draft/lookup` wurde nie gebraucht. Nur das
-  **Veröffentlichen** überquert die Naht.
+- **Einen Draft vorzubereiten braucht fast keinen offenen Vinted-Tab.** Taxonomie,
+  Markensuche und Preisspanne holt das Studio selbst; `taxonomy.js` bekommt `fetch` als
+  Transport injiziert (Entscheidung 15 im Auto-Listing-Konzept). **Ausnahme seit
+  2026-11-01:** Größen und Zustände sind ein `POST`. Der wurde aus der Extension-Page nie
+  gemessen und läuft deshalb über `draft/attributes` und das Content-Script; für eine
+  Kategorie, die nicht im Cache liegt, muss also ein Vinted-Tab offen sein. Daneben
+  überquert nur das **Veröffentlichen** die Naht.
 - **Der Auth-Bundle muss trotzdem vorliegen.** Die Tokens stammen aus dem
   webRequest-Snooping des Service Workers und werden pro Domain persistiert — ein einmal
   besuchter Vinted-Tab genügt, ein *offener* nicht.
