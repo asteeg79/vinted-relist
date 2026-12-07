@@ -12,12 +12,15 @@
  * drifted apart. This file is an ES module (see popup.html) so the settings screen and
  * history list read the real lib/* modules rather than mirroring them.
  */
-import { getSettings, saveSettings } from '../lib/settings.js';
+import { getSettings, saveSettings, DEFAULT_DESCRIPTION_TEMPLATE, CONDITION_OPTIONS } from '../lib/settings.js';
+import { storeKey, unlockKey, hasStoredKey, readCachedKey, clearKey, describeKeyState } from '../lib/secret.js';
 import { parseUrl } from '../lib/item.js';
 import { PROGRESS_KEY } from '../lib/progress.js';
+import { STEP_MARKS } from '../lib/steps.js';
 import { LOG_KEY, clearLog } from '../lib/logger.js';
 import { getHistory, countWindows, clearHistory, HISTORY_KEY } from '../lib/history.js';
 import { resetConfirmedDelete } from '../lib/confirmation.js';
+import { publishModeNote } from '../lib/gates.js';
 
 const $ = id => document.getElementById(id);
 
@@ -36,11 +39,35 @@ function setLoading(loading) {
   btn.disabled = loading;
 }
 
-function showProgress(pct, step) {
+function showProgress(pct, step, steps) {
   $('progress').hidden = false;
   $('progressStep').textContent = step || '';
+  renderSteps(steps);
   $('progressFill').style.width = `${pct}%`;
   $('progressPct').textContent = `${Math.round(pct)}%`;
+}
+
+/**
+ * Die Phasenliste — erledigt, laufend, ausstehend.
+ *
+ * Das Zeichen sagt die Lage auch dann, wenn jemand die Farben nicht unterscheidet; das ist
+ * derselbe Aufbau wie im Toast auf der Vinted-Seite, damit man nicht zwei Darstellungen
+ * lernen muss. Die Zeichen kommen aus `lib/steps.js` — „erledigt" sieht in beiden Fenstern
+ * gleich aus, oder es ist ein Fehler.
+ */
+function renderSteps(steps) {
+  const list = $('progressSteps');
+  list.replaceChildren(...(steps || []).map(s => {
+    const li = document.createElement('li');
+    li.className = 'progress-phase is-' + s.state;
+    const mark = document.createElement('span');
+    mark.className = 'progress-mark';
+    mark.textContent = STEP_MARKS[s.state] ?? '';
+    const text = document.createElement('span');
+    text.textContent = s.label;
+    li.append(mark, text);
+    return li;
+  }));
 }
 
 function hideProgress() {
@@ -48,6 +75,7 @@ function hideProgress() {
   $('progressFill').style.width = '0%';
   $('progressPct').textContent = '0%';
   $('progressStep').textContent = '';
+  renderSteps([]);
 }
 
 // Subscribe to storage so the bar + history update live while the SW works (even though
@@ -56,7 +84,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (changes[PROGRESS_KEY]) {
     const p = changes[PROGRESS_KEY].newValue;
-    if (p && typeof p.pct === 'number') showProgress(p.pct, p.step);
+    if (p && typeof p.pct === 'number') showProgress(p.pct, p.step, p.steps);
     else hideProgress(); // progress cleared → hide
   }
   if (changes[HISTORY_KEY]) renderHistory();
@@ -64,7 +92,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // If the popup is (re)opened mid-run, restore the current progress immediately.
 chrome.storage.local.get(PROGRESS_KEY, ({ [PROGRESS_KEY]: progress }) => {
-  if (progress && typeof progress.pct === 'number' && progress.pct < 100) showProgress(progress.pct, progress.step);
+  if (progress && typeof progress.pct === 'number' && progress.pct < 100) {
+    showProgress(progress.pct, progress.step, progress.steps);
+  }
 });
 
 async function refreshLog() {
@@ -218,6 +248,12 @@ $('go').addEventListener('click', async () => {
   }
 });
 
+// The studio needs its own tab: the popup dies on every click beside it, which makes it
+// useless for drag & drop, preview and review (ADR-0007).
+$('openStudio').addEventListener('click', () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL('studio/studio.html') });
+});
+
 /** Turn a gates.js message into the popup's HTML, appending links when it carries ids. */
 function renderMessage(message) {
   const parts = [escapeHtml(message.text || '')];
@@ -275,6 +311,9 @@ $('clearHistory').addEventListener('click', async (e) => {
 
 // ---------- Settings view (simple two-screen toggle) ----------
 $('openSettings').addEventListener('click', async () => {
+  // Wer die Einstellungen neu öffnet, fängt beim Schlüssel von vorn an — sonst bliebe das
+  // Ersetzen-Formular stehen, und es gäbe keinen Weg zurück außer dem Popup zu schließen.
+  forceSetup = false;
   await loadSettingsIntoForm();
   $('viewMain').hidden = true;
   $('viewSettings').hidden = false;
@@ -297,6 +336,31 @@ async function loadSettingsIntoForm() {
   $('qualityValue').textContent = quality;
   $('setWarnHour').value = s.cooldownWarnPerHour;
   $('setWarn24h').value = s.cooldownWarnPer24h;
+
+  // Auto-listing
+  $('setDraftCreate').checked = !!s.draftCreateEnabled;
+  $('setDraftLanguage').value = s.draftLanguage;
+  fillConditionOptions($('setDraftCondition'));
+  $('setDraftCondition').value = s.draftConditionDefault;
+  $('setCropCheck').value = s.cropCheckMode;
+  const confidence = Math.round((s.draftConfidenceThreshold || 0.8) * 100);
+  $('setConfidence').value = confidence;
+  $('confidenceValue').textContent = confidence;
+  $('setMinPrice').value = s.draftMinPrice;
+  $('setTemplate').value = s.draftDescriptionTemplate;
+  renderDraftCreateHint();
+  await refreshKeyStatus();
+}
+
+/** Fill a <select> from the shared condition list, so popup and studio can't drift. */
+function fillConditionOptions(select) {
+  if (select.options.length) return;
+  for (const { value, label } of CONDITION_OPTIONS) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  }
 }
 
 /** Wire a checkbox to auto-save its setting on change. */
@@ -354,6 +418,145 @@ $('resetConfirm').addEventListener('click', async (e) => {
   setTimeout(() => { btn.textContent = 'Erst-Bestätigung zurücksetzen'; }, 1500);
 });
 
+// ---------- Auto-listing settings ----------
+bindAutosave('setDraftCreate', () => ({ draftCreateEnabled: $('setDraftCreate').checked }));
+// Der Schalter, der als einziger entscheidet, ob etwas öffentlich wird — der Satz darunter
+// wechselt sofort mit, nicht erst beim nächsten Öffnen.
+$('setDraftCreate').addEventListener('change', renderDraftCreateHint);
+bindAutosave('setDraftLanguage', () => ({ draftLanguage: $('setDraftLanguage').value }));
+bindAutosave('setDraftCondition', () => ({ draftConditionDefault: $('setDraftCondition').value }));
+bindAutosave('setCropCheck', () => ({ cropCheckMode: $('setCropCheck').value }));
+bindAutosave('setTemplate', () => ({ draftDescriptionTemplate: $('setTemplate').value }));
+
+// Confidence: live label on input, persist on change (÷100 back to the 0–1 range).
+$('setConfidence').addEventListener('input', () => {
+  $('confidenceValue').textContent = $('setConfidence').value;
+});
+$('setConfidence').addEventListener('change', async () => {
+  await saveSettings({ draftConfidenceThreshold: parseInt($('setConfidence').value, 10) / 100 });
+  flashSaved();
+});
+
+$('setMinPrice').addEventListener('change', async () => {
+  const v = Math.max(0, parseInt($('setMinPrice').value, 10) || 0);
+  $('setMinPrice').value = v;
+  await saveSettings({ draftMinPrice: v });
+  flashSaved();
+});
+
+$('resetTemplate').addEventListener('click', async (e) => {
+  e.preventDefault();
+  $('setTemplate').value = DEFAULT_DESCRIPTION_TEMPLATE;
+  await saveSettings({ draftDescriptionTemplate: DEFAULT_DESCRIPTION_TEMPLATE });
+  flashSaved();
+});
+
+// ---------- API key ----------
+/**
+ * The key line says three different things, and the difference matters: no key yet, a key
+ * that needs the passphrase for this browser session, or a key ready to use.
+ */
+/**
+ * Der Schlüssel-Abschnitt — ein Weg je Lage.
+ *
+ * Vorher standen zwei Passwortfelder und zwei Knöpfe immer gleichzeitig da: wer einen Key
+ * eintrug, sah „Entsperren" (tut nichts), wer nur entsperren wollte, sah ein leeres
+ * Key-Feld und musste raten, ob es auszufüllen ist (nein). Welche Lage vorliegt und was
+ * sie anbietet, entscheidet `lib/secret.js#describeKeyState`; hier wird nur ein- und
+ * ausgeblendet.
+ *
+ * `forceSetup` ist der eine Fall, den der Zustand allein nicht hergibt: ein hinterlegter
+ * Schlüssel soll durch einen anderen ersetzt werden.
+ */
+let forceSetup = false;
+
+async function refreshKeyStatus(message = null, kind = '') {
+  const [unlocked, stored] = await Promise.all([readCachedKey(), hasStoredKey()]);
+  // `setup` ist der Wunsch des Nutzers und hängt an nichts sonst. Er war einmal
+  // `forceSetup && !unlocked` — und damit im häufigsten Fall (Schlüssel liegt da UND ist
+  // entsperrt) false, während `describeKeyState` gleichzeitig die gesperrte Ansicht
+  // bekam: Titel „KI ist gesperrt", Key-Feld versteckt, Knopf „Entsperren". Einen
+  // Schlüssel ersetzen ging dann nur nach einem Browser-Neustart.
+  const setup = forceSetup;
+  const view = describeKeyState({ stored: !!stored, unlocked: !!unlocked });
+
+  $('keyTitle').textContent = setup ? 'Anderen Schlüssel hinterlegen' : view.title;
+  $('keyHint').textContent = setup
+    ? 'Der neue Schlüssel ersetzt den gespeicherten, sobald du hier speicherst.'
+    : view.hint;
+
+  const badge = $('keyBadge');
+  badge.textContent = view.state === 'unlocked' ? 'entsperrt' : (view.state === 'locked' ? 'gesperrt' : '');
+  badge.className = 'key-badge' + (view.kind ? ' is-' + view.kind : '');
+  badge.hidden = !badge.textContent || setup;
+
+  $('setApiKey').hidden = !(setup || view.needsKey);
+  $('setPassphrase').hidden = !(setup || view.needsPassphrase);
+
+  const action = setup ? 'Schlüssel speichern & entsperren' : view.action;
+  $('keyAction').hidden = !action;
+  if (action) $('keyAction').textContent = action;
+  // Was der Knopf tut, hängt an der Lage — nicht daran, welchen von zweien man trifft.
+  $('keyAction').dataset.mode = (setup || view.state === 'empty') ? 'store' : 'unlock';
+
+  $('replaceKeyBtn').hidden = !(view.state !== 'empty' && !setup);
+  $('clearKeyBtn').hidden = view.state === 'empty';
+
+  setKeyStatus(message ?? '', kind);
+}
+
+function setKeyStatus(text, kind = '') {
+  const el = $('keyStatus');
+  el.className = 'key-status' + (kind ? ' ' + kind : '');
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+/** Clear both secret fields once they've been used — nothing lingers in the DOM. */
+function clearKeyInputs() {
+  $('setApiKey').value = '';
+  $('setPassphrase').value = '';
+}
+
+$('keyAction').addEventListener('click', async () => {
+  const store = $('keyAction').dataset.mode === 'store';
+  try {
+    if (store) await storeKey($('setApiKey').value, $('setPassphrase').value);
+    else await unlockKey($('setPassphrase').value);
+    clearKeyInputs();
+    forceSetup = false;
+    await refreshKeyStatus(store ? 'Gespeichert und entsperrt.' : 'Entsperrt.', 'ok');
+  } catch (e) {
+    await refreshKeyStatus(e.message, 'error');
+  }
+});
+
+$('replaceKeyBtn').addEventListener('click', async (e) => {
+  e.preventDefault();
+  forceSetup = true;
+  clearKeyInputs();
+  await refreshKeyStatus();
+  $('setApiKey').focus();
+});
+
+$('clearKeyBtn').addEventListener('click', async (e) => {
+  e.preventDefault();
+  await clearKey();
+  clearKeyInputs();
+  forceSetup = false;
+  await refreshKeyStatus('Schlüssel gelöscht.', '');
+});
+
+/** Der Satz unter dem scharf/Testlauf-Schalter — dieselbe Quelle wie das Schild im Studio. */
+function renderDraftCreateHint() {
+  const mode = publishModeNote({ settings: { draftCreateEnabled: $('setDraftCreate').checked } });
+  $('draftCreateHint').textContent = mode.hint;
+  $('draftCreateHint').className = 'setting-hint' + (mode.kind === 'live' ? ' is-live' : '');
+}
+
 // ---------- Init ----------
+// Sichtbar, nicht nur im Log: nach „bitte neu laden" ist die Version die einzige Auskunft
+// darüber, ob das auch geschehen ist.
+$('version').textContent = 'v' + chrome.runtime.getManifest().version;
 refreshLog();
 renderHistory();

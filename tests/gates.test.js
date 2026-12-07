@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   gatesFor, describeOutcome, describeFailure,
-  GATE_FIRST_RUN, GATE_COOLDOWN, GATE_INTEREST
-} from '../lib/gates.js';
+  GATE_FIRST_RUN, GATE_COOLDOWN, GATE_INTEREST, draftGatesFor, describeDraftOutcome, GATE_FIRST_CREATE,
+  publishModeNote, publishedNote, resetGateFor } from '../lib/gates.js';
 import { DEFAULT_SETTINGS } from '../lib/settings.js';
 
 const settings = (patch = {}) => ({ ...DEFAULT_SETTINGS, ...patch });
@@ -190,4 +190,130 @@ test('every message kind is one both UIs can render', () => {
     assert.ok(['ok', 'warning', 'error'].includes(m.kind), `unexpected kind: ${m.kind}`);
     assert.equal(typeof m.text, 'string');
   }
+});
+
+// ---------- the auto-listing's gates ----------
+
+test('draftGatesFor: the dry run needs no warning — nothing becomes public', () => {
+  const gates = draftGatesFor({ settings: { draftCreateEnabled: false }, confirmedCreate: false });
+  assert.deepEqual(gates, []);
+});
+
+test('draftGatesFor: the first LIVE create is announced, once', () => {
+  const gates = draftGatesFor({ settings: { draftCreateEnabled: true }, confirmedCreate: false });
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0].kind, GATE_FIRST_CREATE);
+  assert.equal(gates[0].remember, true);
+  assert.match(gates[0].text, /öffentlich/);
+});
+
+test('draftGatesFor: once acknowledged it does not come back', () => {
+  const gates = draftGatesFor({ settings: { draftCreateEnabled: true }, confirmedCreate: true });
+  assert.deepEqual(gates, []);
+});
+
+test('draftGatesFor: it is a separate acknowledgement from the relist one', () => {
+  // Accepting that a relist deletes the original says nothing about publishing a
+  // machine-written listing.
+  const gates = draftGatesFor({ settings: { draftCreateEnabled: true, deleteEnabled: true }, confirmedCreate: false });
+  assert.equal(gates.length, 1);
+  assert.notEqual(gates[0].kind, GATE_FIRST_RUN);
+});
+
+test('draftGatesFor: every gate has the shape both UIs render', () => {
+  for (const gate of draftGatesFor({ settings: { draftCreateEnabled: true } })) {
+    assert.equal(typeof gate.title, 'string');
+    assert.ok(Array.isArray(gate.lines));
+    assert.equal(typeof gate.note, 'string');
+    assert.equal(typeof gate.remember, 'boolean');
+  }
+});
+
+test('describeDraftOutcome: a dry run is neither success nor failure', () => {
+  const m = describeDraftOutcome({ dryRun: true, payload: {} });
+  assert.equal(m.kind, 'warning');
+  assert.match(m.text, /Testlauf/);
+  assert.equal(m.newId, undefined);
+});
+
+test('describeDraftOutcome: a real listing carries its link', () => {
+  const m = describeDraftOutcome({ newId: 7, newUrl: 'https://www.vinted.de/items/7', title: 'Nike Hoodie M' });
+  assert.equal(m.kind, 'ok');
+  assert.equal(m.newId, 7);
+  assert.match(m.text, /Nike Hoodie M/);
+});
+
+// ---------- das Schild oben rechts ----------
+//
+// Es stand als fester Text im HTML und behauptete „Stufe 1 — kein Kontakt zu Vinted",
+// während die Seite Kategorien auflöste, Preise holte und Fotos hochlud. Die Stufen sind
+// seit 0.91.0 ganz weg: sie sind eine Entwicklungslandkarte und beantworten nicht, was
+// der nächste Klick bewirkt.
+
+test('publishModeNote: der Testlauf sagt, dass kein INSERAT entsteht — nicht, dass nichts passiert', () => {
+  // Der Testlauf lädt jedes Foto zu Vinted hoch und fragt dort die Erkennung; nur der
+  // Create unterbleibt. „bei Vinted entsteht nichts" wäre für jemanden, der wegen der
+  // Fotos zögert, eine falsche Zusicherung.
+  const note = publishModeNote({ settings: { draftCreateEnabled: false } });
+  assert.equal(note.kind, 'dry');
+  assert.match(note.text, /Testlauf/);
+  assert.match(note.button, /Testlauf/);
+  assert.match(note.hint, /Fotos gehen hoch/);
+  assert.match(note.hint, /Inserat entsteht nicht/);
+});
+
+test('publishModeNote: scharf sagt, dass es öffentlich wird', () => {
+  const note = publishModeNote({ settings: { draftCreateEnabled: true } });
+  assert.equal(note.kind, 'live');
+  assert.match(note.text, /Scharf/);
+  assert.equal(note.button, 'Veröffentlichen');
+  assert.match(note.hint, /öffentlich/);
+});
+
+test('publishModeNote: keine Stufen mehr, in keinem Feld', () => {
+  for (const draftCreateEnabled of [false, true]) {
+    const note = publishModeNote({ settings: { draftCreateEnabled } });
+    for (const field of [note.text, note.button, note.hint]) {
+      assert.doesNotMatch(field, /Stufe/, `„Stufe" steht noch in: ${field}`);
+    }
+  }
+});
+
+test('publishModeNote: ohne Argumente die harmloseste Aussage', () => {
+  // Die Oberfläche rendert, bevor die Einstellungen geladen sind. Solange darf dort nicht
+  // „scharf" stehen — und erst recht nicht umgekehrt.
+  assert.equal(publishModeNote().kind, 'dry');
+});
+
+// ---------- das Studio leeren ----------
+
+test('resetGateFor: ein leeres Studio fragt nicht', () => {
+  assert.equal(resetGateFor({ hasWork: false, published: false }), null);
+  assert.equal(resetGateFor(), null);
+});
+
+test('resetGateFor: nach dem Einstellen fragt es auch nicht — das Leeren IST der nächste Schritt', () => {
+  assert.equal(resetGateFor({ hasWork: true, published: true }), null);
+});
+
+test('resetGateFor: dazwischen wird gefragt, und der Satz nennt den Verlust', () => {
+  const gate = resetGateFor({ hasWork: true, published: false });
+  assert.match(gate.title, /leeren/i);
+  assert.match(gate.note, /nur in diesem Tab/);
+  assert.equal(gate.remember, false, 'diese Frage merkt man sich nicht weg');
+  assert.deepEqual(gate.lines, [], 'jedes Gate hat ein Array, damit kein Renderer prüfen muss');
+});
+
+// ---------- der fertige Draft ----------
+
+test('publishedNote: ohne Inserat gibt es nichts zu melden', () => {
+  assert.equal(publishedNote({ publishedId: null }), null);
+  assert.equal(publishedNote(), null);
+});
+
+test('publishedNote: mit Inserat nennt sie die Nummer und den nächsten Schritt', () => {
+  const note = publishedNote({ publishedId: 9748658270 });
+  assert.equal(note.kind, 'ok', 'ein Erfolg wird nicht als Warnung gerendert');
+  assert.match(note.text, /9748658270/, 'die Nummer ist das Einzige, womit man es wiederfindet');
+  assert.match(note.text, /Nächster Artikel/);
 });

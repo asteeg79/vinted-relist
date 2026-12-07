@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="klar.css">
   <title>Vinted Relist</title>
 </head>
 <body>
@@ -16,6 +17,10 @@
         <div class="brand-text">
           <h1>Vinted Relist</h1>
           <p class="subtitle">Artikel an die Spitze bringen</p>
+          <!-- NICHT im Untertitel: der Klar-Layer blendet `.subtitle` im Popup aus, und die
+               Versionsnummer wäre damit genau dort unsichtbar, wo man nach einem „bitte neu
+               laden" nachsieht. Im Studio bleibt der Untertitel sichtbar. -->
+          <p class="version-line"><span id="version">…</span></p>
         </div>
         <button id="openSettings" class="icon-btn" title="Einstellungen" aria-label="Einstellungen">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -35,6 +40,10 @@
       <button id="go" class="btn-primary">
         <span class="btn-label">Löschen &amp; neu einstellen</span>
         <span class="spinner" aria-hidden="true"></span>
+      </button>
+
+      <button id="openStudio" class="btn-secondary" style="width:100%;margin-top:8px">
+        Neuen Artikel aus Fotos erstellen
       </button>
 
       <div class="counter-row">
@@ -65,6 +74,9 @@
         <div class="progress-track">
           <div id="progressFill" class="progress-fill"></div>
         </div>
+        <!-- Was schon erledigt ist und was noch kommt. Die Liste entscheidet lib/steps.js
+             und reist im Fortschritts-Datensatz mit; hier wird sie nur gezeichnet. -->
+        <ul id="progressSteps" class="progress-steps"></ul>
       </div>
 
       <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -106,6 +118,116 @@
     </header>
 
     <main class="main">
+      <!--
+        DREI GRUPPEN, IN DER REIHENFOLGE, IN DER MAN SIE BRAUCHT.
+
+        1. KI-Zugang — ohne ihn erkennt das Studio nichts, also steht er oben. Das Feld
+           zeigt genau einen Weg pro Lage; welchen, entscheidet lib/secret.js.
+        2. Auto-Listing — der scharf/Testlauf-Schalter zuerst, weil er als einziger
+           entscheidet, ob etwas öffentlich wird.
+        3. Relist — die ältere Pipeline, unverändert.
+      -->
+
+      <!-- ---------- 1 · KI-Zugang ---------- -->
+      <div class="setting-section">KI-Zugang</div>
+
+      <div class="key-panel" id="keyPanel">
+        <div class="key-head">
+          <strong id="keyTitle">KI einrichten</strong>
+          <span id="keyBadge" class="key-badge"></span>
+        </div>
+        <p id="keyHint" class="setting-hint"></p>
+
+        <label class="sr-only" for="setApiKey">Anthropic API-Key</label>
+        <input id="setApiKey" type="password" class="setting-input" placeholder="sk-ant-…"
+               autocomplete="off" spellcheck="false">
+        <label class="sr-only" for="setPassphrase">Passphrase</label>
+        <input id="setPassphrase" type="password" class="setting-input" placeholder="Passphrase"
+               autocomplete="off" spellcheck="false" style="margin-top: 6px;">
+
+        <button id="keyAction" class="btn-primary-sm key-action">Schlüssel speichern &amp; entsperren</button>
+        <p id="keyStatus" class="key-status" role="status" aria-live="polite"></p>
+
+        <div class="key-links">
+          <button id="replaceKeyBtn" class="btn-link" hidden>Anderen Schlüssel hinterlegen</button>
+          <button id="clearKeyBtn" class="btn-link" hidden>Schlüssel löschen</button>
+        </div>
+      </div>
+
+      <!-- ---------- 2 · Auto-Listing ---------- -->
+      <div class="setting-section">Auto-Listing</div>
+
+      <div class="setting-row is-emphasis">
+        <label class="setting-label" for="setDraftCreate">
+          <span>Inserate wirklich bei Vinted anlegen</span>
+          <span class="setting-hint" id="draftCreateHint"></span>
+        </label>
+        <input id="setDraftCreate" type="checkbox" class="toggle">
+      </div>
+
+      <div class="setting-row">
+        <label class="setting-label" for="setDraftLanguage">
+          <span>Sprache der Texte</span>
+          <span class="setting-hint">Fest eingestellt. Passt sie nicht zur Domain, warnt das Studio vor dem Upload.</span>
+        </label>
+        <select id="setDraftLanguage" class="setting-select">
+          <option value="de">Deutsch</option>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+          <option value="nl">Nederlands</option>
+          <option value="it">Italiano</option>
+          <option value="es">Español</option>
+          <option value="pl">Polski</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <label class="setting-label" for="setDraftCondition">
+          <span>Zustand vorbelegen mit</span>
+          <span class="setting-hint">Nur die Cursor-Position — bestätigt werden muss trotzdem.</span>
+        </label>
+        <!-- Options are filled from lib/settings.js — one list, not two. -->
+        <select id="setDraftCondition" class="setting-select"></select>
+      </div>
+
+      <div class="setting-row">
+        <label class="setting-label" for="setCropCheck">
+          <span>Zuschnitt prüfen lassen</span>
+          <span class="setting-hint">Alle Fotos prüfen liefert die Daten, mit denen die Schwellwerte kalibriert werden.</span>
+        </label>
+        <select id="setCropCheck" class="setting-select">
+          <option value="all">Alle Fotos</option>
+          <option value="uncertain">Nur Zweifelsfälle</option>
+        </select>
+      </div>
+
+      <div class="setting-row stacked">
+        <label class="setting-label" for="setConfidence">
+          <span>Felder ab <span id="confidenceValue">80</span>% Konfidenz übernehmen</span>
+          <span class="setting-hint">Darunter blockiert das Feld, bis du es bestätigst. Zu streng = Klickarbeit, zu locker = Durchrutscher.</span>
+        </label>
+        <input id="setConfidence" type="range" min="50" max="99" step="1">
+      </div>
+
+      <div class="setting-row stacked">
+        <label class="setting-label" for="setMinPrice">
+          <span>Nie unter <input id="setMinPrice" type="number" min="0" max="999" class="inline-input"> € anbieten</span>
+          <span class="setting-hint">0 = aus. Schutz gegen falsche Kategorie → falsche Preisspanne.</span>
+        </label>
+      </div>
+
+      <div class="setting-row stacked">
+        <label class="setting-label" for="setTemplate">
+          <span>Vorlage für die Beschreibung</span>
+          <span class="setting-hint">Die KI füllt diese Vorlage, sie erfindet sie nicht.</span>
+        </label>
+        <textarea id="setTemplate" class="setting-textarea" spellcheck="false"></textarea>
+        <button id="resetTemplate" class="btn-link" style="margin-top: 6px;">Vorlage zurücksetzen</button>
+      </div>
+
+      <!-- ---------- 3 · Relist ---------- -->
+      <div class="setting-section">Relist</div>
+
       <div class="setting-row">
         <label class="setting-label" for="setDelete">
           <span>Original nach Klon löschen</span>
@@ -150,7 +272,7 @@
         </label>
       </div>
 
-      <button id="resetConfirm" class="btn-link" style="margin-top: 12px;">Erst-Bestätigung zurücksetzen</button>
+      <button id="resetConfirm" class="btn-link" style="margin-top: 12px;">Erst-Bestätigungen zurücksetzen</button>
     </main>
 
     <footer class="footer settings-footer">
