@@ -312,8 +312,8 @@ test('publishedNote: ohne Inserat gibt es nichts zu melden', () => {
 });
 
 test('publishedNote: mit Inserat nennt sie die Nummer und den nächsten Schritt', () => {
-  const note = publishedNote({ publishedId: 9748658270 });
+  const note = publishedNote({ publishedId: 1234567890 });
   assert.equal(note.kind, 'ok', 'ein Erfolg wird nicht als Warnung gerendert');
-  assert.match(note.text, /9748658270/, 'die Nummer ist das Einzige, womit man es wiederfindet');
+  assert.match(note.text, /1234567890/, 'die Nummer ist das Einzige, womit man es wiederfindet');
   assert.match(note.text, /Nächster Artikel/);
 });
