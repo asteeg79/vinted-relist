@@ -17,33 +17,170 @@ nicht messen lässt, wird nicht geraten.
 
 ---
 
-## Inhalt
+## Inhaltsverzeichnis
 
-- [Installation](#installation)
+**Für Nutzer:innen**
+
+- [Was du brauchst](#was-du-brauchst)
+- [Installation Schritt für Schritt](#installation-schritt-für-schritt)
+  - [1. Erweiterung herunterladen](#1-erweiterung-herunterladen)
+  - [2. Ordner an einen festen Platz legen](#2-ordner-an-einen-festen-platz-legen)
+  - [3. In Chrome laden](#3-in-chrome-laden)
+  - [4. An die Symbolleiste anheften](#4-an-die-symbolleiste-anheften)
+  - [5. Erster Test mit Relist](#5-erster-test-mit-relist)
+  - [6. KI-Zugang für das Auto-Listing (optional)](#6-ki-zugang-für-das-auto-listing-optional)
 - [Benutzung](#benutzung)
+  - [Relist](#relist)
+  - [Auto-Listing](#auto-listing)
+- [Updates installieren](#updates-installieren)
+- [Deinstallieren](#deinstallieren)
+- [Häufige Probleme](#häufige-probleme)
+- [Datenschutz: was wohin geht](#datenschutz-was-wohin-geht)
+- [Bekannte Risiken](#bekannte-risiken)
+
+**Für Entwickler:innen**
+
 - [Tech-Stack](#tech-stack)
 - [Architektur](#architektur)
+  - [Die vier Kontexte](#die-vier-kontexte)
+  - [Das Wichtigste: die Pipelines haben eine Naht](#das-wichtigste-die-pipelines-haben-eine-naht)
+  - [Eine Quelle für alle Entscheidungen](#eine-quelle-für-alle-entscheidungen)
+  - [Module](#module)
+  - [Die Oberflächen: ein additiver Theme-Layer](#die-oberflächen-ein-additiver-theme-layer)
+  - [Nachrichtenprotokoll](#nachrichtenprotokoll)
 - [Entwicklung](#entwicklung)
 - [Dokumentation](#dokumentation)
-- [Bekannte Risiken](#bekannte-risiken)
 
 ---
 
-## Installation
+## Was du brauchst
 
-Kein Build-Schritt, keine Abhängigkeiten — der Quellcode ist das, was läuft.
+| | |
+|---|---|
+| **Browser** | Google Chrome am Computer (Mac oder Windows). Andere Chromium-Browser wie Edge oder Brave funktionieren in der Regel auch; Safari, Firefox und Handy-Browser nicht. |
+| **Vinted-Konto** | Ein eigenes Konto, in diesem Browser angemeldet. Die Erweiterung benutzt einfach deine bestehende Anmeldung — sie fragt nie nach deinem Vinted-Passwort. |
+| **Für Relist** | Nichts weiter. |
+| **Für Auto-Listing** | Einen **eigenen** Anthropic-API-Schlüssel (siehe [Schritt 6](#6-ki-zugang-für-das-auto-listing-optional)). Ohne ihn funktioniert Relist trotzdem vollständig. |
 
-1. Öffne `chrome://extensions`
-2. Aktiviere oben rechts **Entwicklermodus**
-3. Klicke **Entpackte Erweiterung laden**
-4. Wähle den Ordner `vinted_extention/`
+Die Erweiterung ist nicht im Chrome Web Store. Sie wird als „entpackte Erweiterung" im
+Entwicklermodus geladen — das klingt technischer, als es ist, und dauert etwa fünf Minuten.
 
-Nach jeder Code-Änderung: ⟳ klicken **und** den Vinted-Tab neu laden. Ob der Reload
-gegriffen hat, verrät die Versionsnummer — sie steht in beiden Oberflächen.
+**Wichtig:** Jede Installation ist komplett eigenständig. Es gibt keinen gemeinsamen Server,
+keinen gemeinsamen Schlüssel und keine gemeinsamen Daten. Wer die Erweiterung installiert,
+nutzt ihr eigenes Vinted-Konto und — fürs Auto-Listing — ihren eigenen KI-Schlüssel, und
+zahlt die KI-Kosten selbst.
 
-Für das Auto-Listing zusätzlich: im Popup unter **Einstellungen** einen
-Anthropic-API-Key hinterlegen. Er wird verschlüsselt abgelegt (PBKDF2 + AES-GCM); im
-Klartext liegt er nur in `chrome.storage.session`, also bis zum Schließen des Browsers.
+---
+
+## Installation Schritt für Schritt
+
+### 1. Erweiterung herunterladen
+
+**Variante A — ohne Vorkenntnisse (empfohlen):**
+
+1. Öffne <https://github.com/asteeg79/vinted-relist>.
+2. Klicke oben rechts auf den grünen Knopf **`<> Code`** und dann auf **Download ZIP**.
+3. Öffne den Download-Ordner und entpacke die ZIP-Datei per Doppelklick
+   (Windows: Rechtsklick → **Alle extrahieren…**).
+
+Es entsteht ein Ordner namens `vinted-relist-main`. Darin liegt — neben anderen Dateien —
+die Datei `manifest.json`. **Genau dieser Ordner** ist später auszuwählen.
+
+**Variante B — mit Git:**
+
+```bash
+git clone https://github.com/asteeg79/vinted-relist.git
+```
+
+Vorteil: Updates holst du später mit einem einzigen Befehl (siehe
+[Updates installieren](#updates-installieren)).
+
+### 2. Ordner an einen festen Platz legen
+
+Chrome lädt die Erweiterung **direkt aus diesem Ordner** und kopiert sie nicht. Wird der
+Ordner verschoben, umbenannt oder gelöscht, ist die Erweiterung weg.
+
+Verschiebe den Ordner deshalb jetzt an einen Ort, an dem er bleiben kann — zum Beispiel
+nach `Dokumente/vinted-relist`. Der Download-Ordner ist dafür ungeeignet, weil er gern
+aufgeräumt wird.
+
+### 3. In Chrome laden
+
+1. Tippe in die Adresszeile von Chrome `chrome://extensions` und drücke Enter.
+   (Alternativ: Menü **⋮** → **Erweiterungen** → **Erweiterungen verwalten**.)
+2. Schalte oben rechts den **Entwicklermodus** ein.
+3. Links oben erscheinen neue Knöpfe. Klicke **Entpackte Erweiterung laden**.
+4. Wähle den Ordner aus Schritt 2 — den, in dem `manifest.json` liegt — und bestätige mit
+   **Auswählen** bzw. **Ordner auswählen**.
+
+In der Liste erscheint jetzt die Karte **Vinted Relist** mit einer Versionsnummer.
+
+> Meldet Chrome *„Manifest-Datei fehlt oder ist nicht lesbar"*, wurde ein Ordner zu hoch
+> oder zu tief gewählt. Nach dem Entpacken entsteht manchmal ein Ordner im Ordner
+> (`vinted-relist-main/vinted-relist-main/…`) — dann den inneren wählen.
+
+Beim Laden fragt Chrome nicht nach Berechtigungen. Die Erweiterung darf auf Vinted-Seiten,
+auf Vinteds Bildserver und auf `api.anthropic.com` zugreifen — die vollständige Liste steht
+in [`manifest.json`](manifest.json).
+
+### 4. An die Symbolleiste anheften
+
+1. Klicke rechts neben der Adresszeile auf das **Puzzle-Symbol** 🧩.
+2. Klicke bei **Vinted Relist** auf die **Stecknadel**.
+
+Das Symbol der Erweiterung ist jetzt immer sichtbar. Ein Klick darauf öffnet das Popup.
+
+### 5. Erster Test mit Relist
+
+1. Öffne Vinted in einem Tab (z. B. `https://www.vinted.de`) und melde dich an, falls
+   noch nicht geschehen.
+2. Lade den Tab einmal neu (**⌘ R** am Mac, **F5** unter Windows), damit die Erweiterung
+   auf der Seite aktiv wird.
+3. Öffne das Popup → Zahnrad → **Einstellungen** und schalte unter *Relist*
+   **Original nach Klon löschen** aus. Das ist der **Test-Modus**: der Artikel wird neu angelegt,
+   das Original bleibt stehen. Nichts kann verloren gehen.
+4. Gehe in deinen Kleiderschrank. Auf deinen eigenen, aktiven Artikeln steht jetzt ein
+   **Relist**-Knopf. Klicke ihn bei einem Artikel und bestätige.
+5. Klappt das, erscheint der Artikel ein zweites Mal ganz oben. Den Test-Klon löschst du
+   wie gewohnt in Vinted — und schaltest **Original nach Klon löschen** wieder ein.
+
+### 6. KI-Zugang für das Auto-Listing (optional)
+
+Das Auto-Listing schickt deine Fotos zur Erkennung an Claude, das KI-Modell von Anthropic.
+Dafür braucht jede Installation **ihren eigenen** API-Schlüssel. Es wird nie ein
+fremder Schlüssel mitgeliefert, und deiner bleibt auf deinem Rechner.
+
+**a) Konto und Guthaben bei Anthropic**
+
+1. Lege unter <https://console.anthropic.com> ein Konto an.
+2. Unter **Settings → Billing** Guthaben aufladen. Ein kleiner Betrag (z. B. 5 €) reicht
+   für den Anfang lange: verwendet wird das günstige Modell *Claude Haiku*, die Kosten
+   liegen im Cent-Bereich pro Artikel. Den tatsächlichen Verbrauch siehst du jederzeit in
+   der Console unter **Usage**.
+3. **Empfohlen:** unter **Settings → Limits** ein monatliches Ausgabenlimit setzen. Das
+   Limit begrenzt den Schaden, falls der Schlüssel je in falsche Hände gerät.
+
+**b) Schlüssel erzeugen**
+
+1. In der Console **Settings → API Keys → Create Key**.
+2. Einen Namen vergeben, z. B. `vinted-extension`.
+3. Den Schlüssel (beginnt mit `sk-ant-…`) kopieren. Er wird nur **einmal** angezeigt.
+
+**c) In der Erweiterung hinterlegen**
+
+1. Popup öffnen → Zahnrad → **Einstellungen** → Abschnitt **KI-Zugang**.
+2. Den Schlüssel ins erste Feld einfügen.
+3. Ins zweite Feld eine **Passphrase** eingeben, die du dir selbst ausdenkst. Sie
+   verschlüsselt den Schlüssel auf deinem Rechner. Sie hat nichts mit Anthropic oder Vinted
+   zu tun und wird nirgendwohin geschickt.
+4. **Schlüssel speichern & entsperren** klicken. Der Status wechselt auf *entsperrt*.
+
+Nach jedem Neustart des Browsers ist der Schlüssel wieder **gesperrt**. Dann im selben
+Abschnitt nur die Passphrase eingeben und **Entsperren** klicken. Wer die Passphrase
+vergisst, löscht den Schlüssel dort und hinterlegt ihn neu (oder erzeugt in der Console
+einen neuen).
+
+---
 
 ## Benutzung
 
@@ -54,16 +191,20 @@ Zwei Wege, beide mit identischem Verhalten:
 **Auf der Seite:** In deinem Kleiderschrank erscheint auf jeder eigenen, aktiven
 Artikelkarte ein **Relist**-Button neben Vinteds eigenem Bump-Button.
 
-**Über das Popup:** Extension-Icon klicken → die URL des aktiven Tabs wird übernommen →
-**Löschen & neu einstellen**.
+**Über das Popup:** Auf der Seite des Artikels das Extension-Icon klicken → die URL des
+aktiven Tabs wird übernommen → **Löschen & neu einstellen**.
 
 Ablauf: Anmeldung prüfen → Artikeldaten laden → Fotos herunterladen, neu kodieren,
 hochladen → neuen Artikel anlegen → prüfen → erst dann das Original löschen. Der Toast auf
 der Seite zeigt die Phasenliste mit, sodass jederzeit sichtbar ist, was schon passiert ist
 und was noch kommt.
 
-**Test-Modus:** In den Einstellungen `Original löschen` ausschalten. Der Klon wird erstellt,
+**Test-Modus:** In den Einstellungen **Original nach Klon löschen** ausschalten. Der Klon wird erstellt,
 das Original bleibt. Der sichere Weg, um nach einem Update einmal alles durchzuspielen.
+
+Gut zu wissen: Ein neu eingestellter Artikel ist für Vinted ein **neuer** Artikel —
+Favoriten, Aufrufe und Nachrichten des alten gehen verloren. Hat ein Artikel davon welche,
+warnt die Erweiterung vorher.
 
 ### Auto-Listing
 
@@ -84,8 +225,81 @@ Popup → **Neuen Artikel aus Fotos erstellen**. Das Studio öffnet sich in eine
    Create.
 
 **Trockenlauf ist der Standard** (`draftCreateEnabled: false`): Der Lauf geht bis zur
-fertigen Payload, die ins Log wandert, und sendet nichts. Scharf geschaltet wird von Hand,
-und beide Oberflächen sagen jederzeit, welcher Modus gilt.
+fertigen Payload, die ins Log wandert, und sendet nichts. Scharf geschaltet wird von Hand
+unter **Einstellungen → Auto-Listing → Inserate wirklich bei Vinted anlegen**, und beide
+Oberflächen sagen jederzeit, welcher Modus gilt.
+
+Das Auto-Listing legt Inserate derzeit auf **vinted.de** an. Relist funktioniert auf allen
+Vinted-Länderseiten.
+
+---
+
+## Updates installieren
+
+Die Versionsnummer steht im Popup und auf der Karte in `chrome://extensions`.
+
+**Mit ZIP (Variante A):**
+
+1. Neue ZIP wie in [Schritt 1](#1-erweiterung-herunterladen) herunterladen und entpacken.
+2. Den **Inhalt** des alten Ordners durch den Inhalt des neuen ersetzen — der Ordner selbst
+   bleibt am selben Platz und behält seinen Namen.
+3. In `chrome://extensions` auf der Karte **Vinted Relist** auf ⟳ (Neu laden) klicken.
+4. Offene Vinted-Tabs neu laden.
+
+Einstellungen, Verlauf und der gespeicherte KI-Schlüssel bleiben dabei erhalten — sie
+liegen in Chrome, nicht im Ordner.
+
+**Mit Git (Variante B):**
+
+```bash
+cd vinted-relist
+git pull
+```
+
+Danach ⟳ in `chrome://extensions` und die Vinted-Tabs neu laden.
+
+Nach einem Update empfiehlt sich ein Relist im **Test-Modus**, bevor wieder scharf
+gearbeitet wird.
+
+---
+
+## Deinstallieren
+
+In `chrome://extensions` auf der Karte **Vinted Relist** auf **Entfernen** klicken. Damit
+löscht Chrome auch alle gespeicherten Einstellungen, den Verlauf und den verschlüsselten
+KI-Schlüssel. Danach kann der Ordner gelöscht werden. Den API-Schlüssel selbst widerrufst
+du in der Anthropic-Console unter **API Keys**.
+
+---
+
+## Häufige Probleme
+
+| Problem | Lösung |
+|---|---|
+| Kein **Relist**-Knopf im Kleiderschrank | Vinted-Tab neu laden. Der Knopf erscheint nur auf **eigenen, aktiven** Artikeln — nicht auf reservierten, verkauften oder ausgeblendeten. |
+| „Nicht angemeldet" / Sitzung abgelaufen | Vinted in einem Tab öffnen, anmelden, Tab neu laden, erneut versuchen. |
+| Erweiterung ist nach Neustart verschwunden oder als „beschädigt" markiert | Der Ordner wurde verschoben oder gelöscht. Wieder an den alten Platz legen oder neu laden ([Schritt 3](#3-in-chrome-laden)). |
+| Chrome warnt beim Start vor Erweiterungen im Entwicklermodus | Normal für entpackte Erweiterungen. Die Meldung schließen, nicht deaktivieren. |
+| Studio sagt „KI gesperrt" | Popup → Einstellungen → KI-Zugang → Passphrase eingeben → **Entsperren**. |
+| Fehler von Anthropic (401 / 403) | Schlüssel falsch, gelöscht oder widerrufen. Neuen Schlüssel erzeugen und hinterlegen. |
+| Fehler von Anthropic (Guthaben / 400 mit „credit") | In der Console Guthaben aufladen bzw. das Ausgabenlimit prüfen. |
+| Nach einem Update ist alles wie vorher | ⟳ in `chrome://extensions` vergessen, oder der Vinted-Tab wurde nicht neu geladen. Die Versionsnummer im Popup verrät, welcher Stand läuft. |
+| Etwas anderes schlägt fehl | Popup → Abschnitt **Log** aufklappen → **Log & Fehler kopieren** und den Text an die Person schicken, die dir die Erweiterung gegeben hat. Er enthält Version, Status und Log — keine Passwörter, keinen API-Schlüssel. |
+
+---
+
+## Datenschutz: was wohin geht
+
+- **Vinted:** Alle Anfragen gehen direkt aus deinem Browser an Vinted, mit deiner eigenen
+  Anmeldung — genauso, als würdest du selbst klicken. Es gibt keinen Zwischenserver.
+- **Anthropic:** Nur beim Auto-Listing, nur die Fotos des jeweiligen Artikels, nur mit
+  deinem eigenen Schlüssel.
+- **Sonst niemand.** Es gibt keine Telemetrie und keine Verbindung zum Autor der
+  Erweiterung. Verlauf, Einstellungen, Log und Preis-Erinnerung liegen nur lokal in deinem
+  Chrome-Profil.
+- **Der API-Schlüssel** liegt verschlüsselt (PBKDF2 + AES-GCM) in `chrome.storage.local`.
+  Entschlüsselt liegt er nur in `chrome.storage.session`, also bis zum Schließen des
+  Browsers.
 
 ---
 
@@ -331,7 +545,7 @@ npm run validate   # nur die statischen Checks
 - **kein Content-Script benutzt `import`/`export`** (würde beim Laden hart brechen)
 - der ESM-Importgraph von `lib/` + `background/` lädt sauber unter Node
 
-Aktuell: **868 Tests**, `lib/` bei ~99 % Line-Coverage.
+Aktuell: **885 Tests**, `lib/` bei ~99 % Line-Coverage.
 
 ### Der Ordner wächst, nicht die Extension
 
