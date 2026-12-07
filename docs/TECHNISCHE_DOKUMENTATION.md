@@ -324,7 +324,7 @@ nicht.
     "package_size_id": 2,
     "shipment_prices": { "domestic": null, "international": null },
     "color_ids": [17], "color1_id": 17, "color2_id": null,
-    "assigned_photos": [{ "id": 26843512767, "orientation": 0 }],
+    "assigned_photos": [{ "id": "<photo_id>", "orientation": 0 }],
     "status_id": 2,
     "size_id": 620
   },
@@ -406,7 +406,7 @@ Relist-Pfad am 2026-08-12 getroffen hat.
 | `GET /api/v2/items/{id}` (öffentlich) | führt gar keine Attribute |
 
 Die SPA schickt die Sprache also unsichtbar mit. Bleibt eine Quelle: **ein Buch von Hand
-einstellen und nachlesen.** Genau so entstand der Eintrag in `lib/book.js` — Comic 9749905948,
+einstellen und nachlesen.** Genau so entstand der Eintrag in `lib/book.js` — ein Comic in
 Kategorie 5425, gespeichert als
 `item_attributes: [{code:'language_book', ids:[6437]}, {code:'condition', ids:[2]}]`.
 Also `de → 6437`.
