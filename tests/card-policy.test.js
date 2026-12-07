@@ -12,7 +12,7 @@ import '../content/card-policy.js'; // classic script: loaded for its globalThis
 const { relistability, SKIP } = globalThis.VintedCardPolicy;
 
 /** A minimal stand-in for a rendered card element. */
-function card({ testid = 'product-item-id-9178024265', text = 'Lego City Rennwagen 5,00 €', boost = true } = {}) {
+function card({ testid = 'product-item-id-3456789012', text = 'Lego City Rennwagen 5,00 €', boost = true } = {}) {
   return {
     getAttribute: name => (name === 'data-testid' ? testid : null),
     textContent: text,
@@ -23,7 +23,7 @@ function card({ testid = 'product-item-id-9178024265', text = 'Lego City Rennwag
 // ---------- the happy case ----------
 
 test('a card that is ours, unsold and identifiable may be relisted', () => {
-  assert.deepEqual(relistability(card()), { ok: true, itemId: '9178024265' });
+  assert.deepEqual(relistability(card()), { ok: true, itemId: '3456789012' });
 });
 
 test('the push-up testid is accepted as well as bump', () => {

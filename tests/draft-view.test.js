@@ -314,17 +314,17 @@ test('draftView: nach dem Einstellen blockt derselbe Draft — sonst gibt es das
   // Der Knopf war nach dem Erfolg sofort wieder aktiv: dieselben Fotos, derselbe Draft,
   // ein zweites öffentliches Inserat — und ohne Gate, weil die Erst-Bestätigung gemerkt
   // ist. Wer die Erfolgsmeldung übersieht, verkauft ein Stück zweimal.
-  const view = draftView(ready({ publishedId: 9733959264 }));
+  const view = draftView(ready({ publishedId: 2345678901 }));
   assert.equal(view.canPublish, false);
   assert.equal(view.done, true);
-  assert.equal(view.publishedId, 9733959264);
+  assert.equal(view.publishedId, 2345678901);
 });
 
 test('draftView: ein fertiges Inserat ist KEIN Blocker — es fehlt ja nichts', () => {
   // Es stand als Blocker da und landete damit unter „Noch offen": „Bereits eingestellt
   // (Inserat …)". Das liest sich wie ein Mangel und ist der Erfolg. `blockers` beantwortet
   // „was fehlt noch" — ein fertiges Inserat gehört in keine Antwort darauf.
-  const view = draftView(ready({ publishedId: 9733959264 }));
+  const view = draftView(ready({ publishedId: 2345678901 }));
   assert.deepEqual(view.blockers, []);
 });
 
