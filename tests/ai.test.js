@@ -430,6 +430,20 @@ test('analyse: a non-2xx response throws with the status', async () => {
   );
 });
 
+test('analyse: ein abgelehnter Key (401) sagt, was zu tun ist', async () => {
+  await assert.rejects(
+    () => analyse(IMAGES, {
+      settings: DEFAULT_SETTINGS,
+      apiKey: API_KEY,
+      fetchImpl: fakeFetch(
+        { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } },
+        { status: 401 }
+      )
+    }),
+    err => err.status === 401 && /API-Key ab/.test(err.message) && /Anderen Schlüssel/.test(err.message)
+  );
+});
+
 test('analyse: a non-JSON body is a clear error, not a crash', async () => {
   const fetchImpl = async () => ({ ok: true, status: 200, text: async () => '<html>nope</html>' });
   await assert.rejects(
