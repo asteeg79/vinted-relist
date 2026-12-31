@@ -1,0 +1,31 @@
+name: Security-Review (PR)
+
+# Security-Agent: gitleaks, Semgrep und Claude-Review für jeden PR. Der Workflow liegt
+# zentral in asteeg79/security-workflows und läuft hier mit festem Commit; die
+# Prüfanleitung steht in security/review-instructions.md. PRs aus Forks werden nicht
+# geprüft.
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "icons/**"
+
+concurrency:
+  group: security-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    uses: asteeg79/security-workflows/.github/workflows/pr-pruefung.yml@a3cb47e60b20af4271f9fdda42bf2edac20d52f7 # main am 31.12.2026
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      ausschliessen: icons
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

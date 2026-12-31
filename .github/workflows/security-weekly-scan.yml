@@ -1,0 +1,31 @@
+name: Security-Wochenscan
+
+# Security-Agent: wöchentlicher Vollscan (gitleaks ganze Historie, Semgrep ganzes Repo),
+# Bericht als Issue mit Label security-report. Kein ZAP: Das Repo hat keine öffentlich
+# prüfbare Web-App. Der Workflow liegt zentral in asteeg79/security-workflows und läuft
+# hier mit festem Commit. Ändert ein PR diese Datei, läuft der Scan dort zur Probe.
+# Montags 06:27 UTC (krumme Minute, GitHub-Schedules sind best effort).
+on:
+  schedule:
+    - cron: "27 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/security-weekly-scan.yml
+
+concurrency:
+  group: security-weekly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: asteeg79/security-workflows/.github/workflows/wochenscan.yml@a3cb47e60b20af4271f9fdda42bf2edac20d52f7 # main am 31.12.2026
+    permissions:
+      contents: read
+      issues: write
+    with:
+      ausschliessen: icons
