@@ -545,7 +545,7 @@ npm run validate   # nur die statischen Checks
 - **kein Content-Script benutzt `import`/`export`** (würde beim Laden hart brechen)
 - der ESM-Importgraph von `lib/` + `background/` lädt sauber unter Node
 
-Aktuell: **885 Tests**, `lib/` bei ~99 % Line-Coverage.
+Aktuell: **889 Tests**, `lib/` bei ~99 % Line-Coverage.
 
 ### Der Ordner wächst, nicht die Extension
 
@@ -575,9 +575,11 @@ Und `.DS_Store` löschen, wenn macOS wieder eines angelegt hat — aus demselben
 oben: es steht in `.gitignore`, liegt aber im Ordner.
 
 Nicht unit-getestet und bewusst so: `popup/`, `studio/`, `content/` (dort wird nichts
-entschieden), sowie `image-utils.reencode` und `studio/canvas.js` (beide brauchen ein
-echtes Canvas). Nach jeder UI-Änderung einmal im Browser im Test-Modus bzw. Trockenlauf
-durchklicken.
+entschieden) — mit einer Ausnahme: `tests/ui-text.test.js` prüft an einem Mini-DOM, dass
+Fehlertext von Vinted im Toast und in der Popup-Statuszeile als Text und nie als HTML
+ankommt. Ebenfalls ungetestet: `image-utils.reencode` und `studio/canvas.js` (beide
+brauchen ein echtes Canvas). Nach jeder UI-Änderung einmal im Browser im Test-Modus bzw.
+Trockenlauf durchklicken.
 
 **Versionierung:** bei jeder Code-Änderung die Minor-Version in `package.json` *und*
 `manifest.json` erhöhen. Sie steht in beiden Oberflächen und im Log (`publish_start

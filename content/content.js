@@ -259,10 +259,20 @@ if (window.__vintedRelistLoaded) {
     const toast = ensureToast();
     toast.classList.remove('hide');
     const body = toast.querySelector('.vr-toast-body');
-    const linkHtml = newUrl && newId
-      ? `<a class="vr-toast-link" href="${newUrl}" target="_blank">Zum neuen Artikel #${newId}</a>`
-      : '';
-    body.innerHTML = `<div class="vr-toast-result ${kind}">${text}${linkHtml ? '<br>' + linkHtml : ''}</div>`;
+    // `text` kann Fehlertext von Vinted enthalten (ApiError) — nur als Text einsetzen,
+    // nie als HTML. Zeilenumbruch und Link entstehen als Knoten.
+    const result = document.createElement('div');
+    result.className = `vr-toast-result ${kind}`;
+    result.textContent = text;
+    if (newUrl && newId) {
+      const link = document.createElement('a');
+      link.className = 'vr-toast-link';
+      link.href = newUrl;
+      link.target = '_blank';
+      link.textContent = `Zum neuen Artikel #${newId}`;
+      result.append(document.createElement('br'), link);
+    }
+    body.replaceChildren(result);
     if (autoHideMs > 0) setTimeout(hideToast, autoHideMs);
   }
 
