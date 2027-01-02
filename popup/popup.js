@@ -25,11 +25,15 @@ import { publishModeNote } from '../lib/gates.js';
 const $ = id => document.getElementById(id);
 
 // ---------- Status / progress helpers ----------
-/** Set the status line. `kind` ∈ '', 'working', 'ok', 'error' (drives the colour). */
-function setStatus(text, kind = '') {
+/**
+ * Set the status line. `kind` ∈ '', 'working', 'ok', 'error' (drives the colour).
+ * `content` is a string or a list of strings/nodes — never HTML: error texts can carry
+ * Vinted's response body (ApiError), so strings are inserted as text only.
+ */
+function setStatus(content, kind = '') {
   const el = $('status');
   el.className = 'status' + (kind ? ' ' + kind : '');
-  el.innerHTML = text; // trusted: we only ever pass our own strings + links here
+  el.replaceChildren(...[content].flat());
 }
 
 /** Toggle the main button's spinner + disabled state. */
@@ -254,20 +258,24 @@ $('openStudio').addEventListener('click', () => {
   chrome.tabs.create({ url: chrome.runtime.getURL('studio/studio.html') });
 });
 
-/** Turn a gates.js message into the popup's HTML, appending links when it carries ids. */
+/** Turn a gates.js message into the popup's status nodes, appending links when it carries ids. */
 function renderMessage(message) {
-  const parts = [escapeHtml(message.text || '')];
+  const nodes = [message.text || ''];
   if (message.newUrl && message.newId) {
-    parts.push(`Neu: <a href="${message.newUrl}" target="_blank">${message.newId}</a>`);
+    nodes.push(document.createElement('br'), 'Neu: ', makeLink(message.newUrl, message.newId));
   }
   if (message.oldUrl && message.oldId) {
-    parts.push(`Original: <a href="${message.oldUrl}" target="_blank">${message.oldId}</a>`);
+    nodes.push(document.createElement('br'), 'Original: ', makeLink(message.oldUrl, message.oldId));
   }
-  return parts.join('<br>');
+  return nodes;
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function makeLink(href, text) {
+  const a = document.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.textContent = String(text);
+  return a;
 }
 
 // ---------- Log buttons ----------

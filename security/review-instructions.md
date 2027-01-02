@@ -18,7 +18,7 @@
 - Erst anlegen, dann löschen, mit den Gates aus ADR-0002 (`verifyAfterCreate`); nur ein Schreibvorgang zugleich (`lib/write-lock.js`). Bestätigungen und Gates kommen aus `lib/gates.js` und `lib/confirmation.js`. Löschen vor erfolgreichem Anlegen oder ein Weg an den Gates vorbei ist ein Fund.
 
 **Vinted Relist: Ausgabe (ASVS V5 / OWASP A03 XSS)**
-- `innerHTML` nur mit eigenen festen Strings. Daten aus Vinted, KI, Fehlermeldungen oder Storage nur per `textContent` oder `escapeHtml` (`popup/popup.js`). Neue `innerHTML`/`insertAdjacentHTML` mit solchen Daten sind ein Fund, besonders in `content/content.js`, das im Vinted-DOM läuft.
+- `innerHTML` nur mit eigenen festen Strings. Daten aus Vinted, KI, Fehlermeldungen oder Storage nur per `textContent` bzw. als Knoten (`createElement`, `replaceChildren`); `escapeHtml` gibt es seit 0.123.0 nicht mehr. Neue `innerHTML`/`insertAdjacentHTML` mit solchen Daten sind ein Fund, besonders in `content/content.js`, das im Vinted-DOM läuft.
 - Kein `eval`, `new Function` oder nachgeladener Code (MV3-Verbot für Remote-Code).
 
 **Vinted Relist: CI und Lieferkette (ASVS V14 / OWASP A08)**
